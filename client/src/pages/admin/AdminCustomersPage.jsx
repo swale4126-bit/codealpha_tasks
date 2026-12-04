@@ -168,21 +168,21 @@ export default function AdminCustomersPage() {
             <table className="w-full text-left text-xs">
               <thead className="border-b border-stone-200 bg-stone-50/75 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                 <tr>
-                  <th className="px-4 py-3">Customer</th>
-                  <th className="px-4 py-3">Contact</th>
-                  <th className="px-4 py-3">Orders</th>
-                  <th className="px-4 py-3">Lifetime Spend</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3">Joined</th>
-                  <th className="px-4 py-3 text-right">Actions</th>
+                  <th className="px-3 py-3">Customer</th>
+                  <th className="px-3 py-3">Contact</th>
+                  <th className="px-3 py-3">Orders</th>
+                  <th className="px-3 py-3">Spend</th>
+                  <th className="px-3 py-3">Status</th>
+                  <th className="px-3 py-3">Joined</th>
+                  <th className="px-3 py-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-stone-100 text-slate-700">
                 {customers.map((c) => (
                   <tr key={c.id} className="transition-colors hover:bg-stone-50/60">
-                    <td className="px-4 py-3">
-                      <div className="flex items-center gap-3">
-                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-100 font-bold text-brand-700">
+                    <td className="px-3 py-2.5">
+                      <div className="flex items-center gap-2.5">
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-100 font-bold text-brand-700">
                           {c.fullName?.charAt(0) || 'U'}
                         </div>
                         <div className="min-w-0">
@@ -191,10 +191,10 @@ export default function AdminCustomersPage() {
                         </div>
                       </div>
                     </td>
-                    <td className="px-4 py-3">
-                      <p className="flex items-center gap-1.5 text-slate-700">
+                    <td className="px-3 py-2.5">
+                      <p className="flex max-w-44 items-center gap-1.5 truncate text-slate-700" title={c.email}>
                         <Mail className="h-3 w-3 shrink-0 text-slate-400" aria-hidden="true" />
-                        {c.email}
+                        <span className="truncate">{c.email}</span>
                       </p>
                       {c.phone && (
                         <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-400">
@@ -203,11 +203,11 @@ export default function AdminCustomersPage() {
                         </p>
                       )}
                     </td>
-                    <td className="px-4 py-3 tabular-nums font-medium">{c.totalOrders} order(s)</td>
-                    <td className="px-4 py-3 font-display font-bold tabular-nums text-slate-900">
+                    <td className="px-3 py-2.5 tabular-nums font-medium">{c.totalOrders}</td>
+                    <td className="px-3 py-2.5 font-display font-bold tabular-nums text-slate-900">
                       {formatMoney(c.lifetimeSpend)}
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-3 py-2.5">
                       <div className="flex flex-col items-start gap-1">
                         {c.isActive ? (
                           <Badge variant="success">Active</Badge>
@@ -224,10 +224,10 @@ export default function AdminCustomersPage() {
                         </span>
                       </div>
                     </td>
-                    <td className="px-4 py-3 whitespace-nowrap text-slate-500">
+                    <td className="px-3 py-2.5 whitespace-nowrap text-slate-500">
                       {formatDate(c.createdAt)}
                     </td>
-                    <td className="px-4 py-3 text-right">
+                    <td className="px-3 py-2.5 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1.5">
                         <Button
                           size="sm"

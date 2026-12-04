@@ -1,4 +1,5 @@
-import { Route, Routes } from 'react-router-dom';
+import { useEffect } from 'react';
+import { Route, Routes, useLocation } from 'react-router-dom';
 import StorefrontLayout from './layouts/StorefrontLayout.jsx';
 import AuthLayout from './layouts/AuthLayout.jsx';
 import AdminLayout from './layouts/AdminLayout.jsx';
@@ -30,9 +31,19 @@ import AdminCustomersPage from './pages/admin/AdminCustomersPage.jsx';
 import AdminTeamAuditPage from './pages/admin/AdminTeamAuditPage.jsx';
 import AdminSettingsPage from './pages/admin/AdminSettingsPage.jsx';
 
+function ScrollToTop() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pathname]);
+  return null;
+}
+
 export default function App() {
   return (
-    <Routes>
+    <>
+      <ScrollToTop />
+      <Routes>
       {/* Storefront routes */}
       <Route element={<StorefrontLayout />}>
         <Route path="/" element={<HomePage />} />
@@ -112,6 +123,7 @@ export default function App() {
         <Route path="team" element={<AdminTeamAuditPage />} />
         <Route path="settings" element={<AdminSettingsPage />} />
       </Route>
-    </Routes>
+      </Routes>
+    </>
   );
 }

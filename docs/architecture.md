@@ -2,42 +2,38 @@
 
 ## 1. Architectural Style
 
-KoraMarket uses a **three-tier decoupled web architecture**:
+KoraMarket uses a **decoupled three-tier architecture** designed cleanly for single-business configurability today and multi-business SaaS isolation later:
 
-1. **Presentation Tier (`client/`):** React 19 + Vite Single Page Application styled with Tailwind CSS, communicating exclusively over JSON/HTTP via Axios.
-2. **Application / API Tier (`server/`):** Stateless Node.js + Express RESTful API written in ES Modules (`"type": "module"`), authenticating requests via signed JWTs (`Authorization: Bearer <token>`).
-3. **Data Tier (`database/` + PostgreSQL 16):** Normalized relational database accessed through `pg` (`node-postgres`) connection pooling and 100% parameterized SQL queries.
+1. **Presentation Tier (`client/`):** React 19 + Vite 6 + Tailwind CSS v4 Single Page Application using Context providers (`SettingsContext`, `AuthContext`, `CartContext`, `ToastContext`) and Axios service modules.
+2. **Application / API Tier (`server/`):** Node.js + Express 5 RESTful API using ES Modules (`"type": "module"`), JWT Bearer authentication, granular RBAC permission middleware (`authorizePermission`), and PostgreSQL transactions (`withTransaction`).
+3. **Data Tier (`database/` + PostgreSQL 16):** 25 normalized 3NF tables with strict `CHECK` constraints, historical order snapshots, immutable triggers on `inventory_movements` and `audit_logs`, and incremental migrations (`001`–`005`).
 
 ```mermaid
 flowchart LR
-    subgraph Client["Frontend (React + Vite + Tailwind)"]
-        UI["Pages & Components"]
-        CTX["Context State (Auth, Cart, Toast)"]
+    subgraph Client["Frontend (React 19 + Vite 6 + Tailwind v4)"]
+        UI["Storefront & Backoffice Pages"]
+        CTX["Context (Settings, Auth/Perms, Cart, Toast)"]
         SVC["Axios Services (api.js)"]
         UI <--> CTX
         UI --> SVC
         CTX --> SVC
     end
 
-    subgraph Server["Backend (Node.js + Express API)"]
-        MW["Security & Global Middleware (Helmet, CORS, Rate Limit)"]
-        RT["Express Routers"]
-        VAL["Validators & Auth/Role Guards"]
-        CTRL["Controllers"]
-        BSVC["Services (Business Logic & Transactions)"]
-        MOD["Models (Parameterized SQL)"]
-        ERR["Centralized Error Handler"]
-        MW --> RT --> VAL --> CTRL --> BSVC --> MOD
-        VAL -. error .-> ERR
-        CTRL -. error .-> ERR
-        BSVC -. error .-> ERR
+    subgraph Server["Backend (Node.js + Express 5 API)"]
+        MW["Helmet, CORS, Rate Limiter, Static Media"]
+        AUTH["authenticate + authorizePermission"]
+        VAL["express-validator Rules"]
+        CTRL["Controllers + Audit Recorder"]
+        BSVC["Services & Domain Workflows"]
+        MOD["Parameterized SQL Models (withTransaction)"]
+        MW --> AUTH --> VAL --> CTRL --> BSVC --> MOD
     end
 
     subgraph DB["PostgreSQL 16"]
-        PG[("koramarket Database")]
+        PG[("25 Tables + Immutable Ledger Triggers")]
     end
 
-    SVC -->|"HTTPS / JSON + Bearer JWT"| MW
+    SVC -->|"REST / JSON + Bearer JWT + Idempotency-Key"| MW
     MOD -->|"pg Pool ($1, $2...)"| PG
 ```
 
@@ -45,84 +41,34 @@ flowchart LR
 
 ## 2. Backend Layered Responsibility Model
 
-Keeping each layer focused makes the backend easy to debug, test, and scale:
-
-| Layer | Directory | Responsibility | Must NOT Do |
-|---|---|---|---|
-| **Config** | `server/config/` | Load & validate env variables (`env.js`), initialize `pg.Pool` (`db.js`). | Contain business logic. |
-| **Routes** | `server/routes/` | Declare URL paths, HTTP verbs, and chain middleware → validators → controller. | Execute SQL or format business rules. |
-| **Validators** | `server/validators/` | Validate `req.body`, `req.params`, and `req.query` using `express-validator`. | Talk to HTTP responses directly (delegated to `validateRequest` middleware). |
-| **Middleware** | `server/middleware/` | JWT verification, RBAC role guards, validation error aggregation, centralized `errorHandler`. | Duplicate route-specific logic. |
-| **Controllers** | `server/controllers/` | Extract sanitized request data, call a service, send consistent JSON responses. | Write raw SQL queries. |
-| **Services** | `server/services/` | Enforce business rules, hash passwords, manage multi-query DB transactions (`BEGIN/COMMIT/ROLLBACK`). | Depend on Express `req`/`res` objects. |
-| **Models** | `server/models/` | Execute clean, parameterized SQL queries against PostgreSQL and return plain data rows. | Know about HTTP status codes or JWTs. |
-
-### Why Separate `app.js` and `server.js`?
-- `server/app.js` configures Express middleware, routes, and error handlers and exports `app` **without** binding a TCP port.
-- `server/server.js` verifies the PostgreSQL connection and calls `app.listen(PORT)`.
-- This separation allows `supertest` in `server/tests/` to test the full Express pipeline in-memory without port collisions!
+| Layer | Directory | Responsibility |
+|---|---|---|
+| **Config** | `server/config/` | Validated environment config (`env.js`) and `pg.Pool` + `withTransaction` helper (`db.js`). |
+| **Routes** | `server/routes/` | Endpoint definitions chaining auth, permissions, validators, and controllers. |
+| **Validators** | `server/validators/` | `express-validator` schemas guarding payloads before domain logic executes. |
+| **Middleware** | `server/middleware/` | JWT verification, granular `authorizePermission` checks, validation handler, JSON error handler. |
+| **Controllers** | `server/controllers/` | Request/response translation, `Idempotency-Key` header extraction, operational `recordAuditLog`. |
+| **Services** | `server/services/` | Password hashing/recovery, order/return/inventory orchestration, RBAC self-lockout protections. |
+| **Models** | `server/models/` | Parameterized SQL queries (`$1, $2...`), `SELECT ... FOR UPDATE` row locking, immutable ledger appends. |
 
 ---
 
-## 3. Standard API Response Contract
+## 3. Storefront & Backoffice Frontend Flows
 
-Every endpoint returns a predictable JSON envelope so the frontend handles success and failure uniformly:
-
-**Success:**
-```json
-{
-  "success": true,
-  "message": "Products fetched successfully",
-  "data": { ... },
-  "meta": {
-    "page": 1,
-    "limit": 12,
-    "total": 48,
-    "totalPages": 4
-  }
-}
-```
-
-**Error:**
-```json
-{
-  "success": false,
-  "message": "Validation failed",
-  "errors": [
-    { "field": "email", "message": "Please provide a valid email address" }
-  ]
-}
-```
+- **`SettingsContext`:** Loads `GET /api/settings/public` at startup to drive currency formatting (`formatMoney`), tax display, free-shipping bar threshold, enabled payment options, and announcement banner.
+- **`AuthContext`:** Stores JWT, resolves `isAdmin`, `isBackoffice` (`admin | manager | staff`), and `hasPermission(...)` helper used by `ProtectedRoute`, `Navbar`, and `AdminLayout` sidebar filtering.
+- **`CartContext`:** Supports guest `localStorage` cart + promo code preview, merges items and coupon into `/api/cart` on sign-in, and renders `CartDrawer`, `CartPage`, and `CheckoutPage` consistently via `PromoCodeBox`.
 
 ---
 
-## 4. Frontend Architecture
+## 4. Security & Integrity Controls Matrix
 
-### Routing & Layouts
-- **`StorefrontLayout`:** Sticky navbar, main `<Outlet />`, slide-out CartDrawer, footer.
-- **`AuthLayout`:** Clean centered card layout for Login and Registration.
-- **`AdminLayout`:** Persistent sidebar navigation, admin topbar, protected by `<AdminRoute>` guard.
-
-### State Management Strategy (React Context API)
-1. **`AuthContext`:** Holds `user`, `token`, `isAuthenticated`, `isAdmin`, `loading`, and actions (`login`, `register`, `logout`, `refreshProfile`). Persists JWT in `localStorage` and attaches it via an Axios request interceptor.
-2. **`CartContext`:** Seamless dual-mode cart:
-   - *Guest user:* Persists items in `localStorage` (`koramarket_guest_cart`).
-   - *Authenticated user:* Syncs with `/api/cart`. On login, automatically merges any guest cart items via `POST /api/cart/merge` so shoppers never lose items when signing in.
-3. **`ToastContext`:** Non-intrusive success/error/info notifications across all user actions.
-
-### Data Flow Example (Product Catalog)
-`CatalogPage` (filter/sort/search state) → `useDebounce` → `productService.getProducts(params)` → Axios `GET /api/products?category=...&sort=...` → Express `productRoutes` → `productController` → `productService` → `productModel` (`pg` parameterized SQL) → PostgreSQL → JSON response → React state → `ProductCard` grid.
-
----
-
-## 5. Security Controls Matrix
-
-| Threat | Mitigation in KoraMarket |
+| Control Area | Implementation in KoraMarket |
 |---|---|
-| **SQL Injection** | 100% parameterized `pg` queries (`$1, $2`); dynamic sort columns strictly mapped through a hardcoded allowlist object. |
-| **Password Compromise** | `bcryptjs` hashing with configurable salt rounds (`12`); `password_hash` is never returned in API JSON responses. |
-| **Broken Access Control** | Backend `authenticate` + `authorize('admin')` middleware on every admin route; ownership checks on user orders and addresses (`WHERE id = $1 AND user_id = $2`). |
-| **Brute-Force Login** | `express-rate-limit` throttling on `/api/auth/login` and `/api/auth/register`. |
-| **XSS / Clickjacking / Sniffing** | `helmet()` HTTP security headers; React automatic JSX escaping; strict CORS `origin` allowlist (`CLIENT_URL`). |
-| **Inventory Race Conditions** | Checkout runs inside a PostgreSQL transaction using `SELECT ... FOR UPDATE` row locks before verifying and decrementing `products.stock_quantity`. |
-| **Broken Order History** | Deleting a product with existing `order_items` performs a soft-delete (`is_active = false`, `deleted_at = NOW()`) instead of deleting the row. |
+| **SQL Injection Prevention** | 100% parameterized PostgreSQL queries; sort fields mapped via strict allowlists. |
+| **Authentication & Passwords** | `bcryptjs` hashing (cost 12); reset & email verification tokens stored as SHA-256 hashes with expiry windows. |
+| **Granular Backoffice RBAC** | `authorize('admin', 'manager', 'staff')` + `authorizePermission(...)` enforced server-side on every admin endpoint. |
+| **Double-Charge / Duplicate Order Prevention** | Client generates checkout `Idempotency-Key`; backend locks/checks `(user_id, idempotency_key)` inside transaction. |
+| **COD Financial Accuracy** | Unpaid COD orders remain `pending` until explicitly recorded as `collected`; settled revenue ignores uncollected COD orders. |
+| **Immutable Audit & Stock Ledgers** | Database `BEFORE UPDATE OR DELETE` triggers block tampering with `inventory_movements` and `audit_logs`. |
+| **Historical Receipt Preservation** | `order_items`, shipping addresses, and coupons snapshot prices/details at purchase time; ordered products soft-archive. |

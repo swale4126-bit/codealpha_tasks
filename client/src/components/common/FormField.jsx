@@ -116,7 +116,7 @@ export function Select({
         id={fieldId}
         required={required}
         aria-invalid={Boolean(error)}
-        className={`${label ? 'mt-1.5 ' : ''}${BASE_INPUT_CLASSES} h-10 px-3 ${getStateBorder(
+        className={`${label ? 'mt-1.5 ' : ''}${BASE_INPUT_CLASSES} h-10 py-0 leading-normal px-3 ${getStateBorder(
           error
         )} ${selectClassName}`}
         {...props}

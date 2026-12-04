@@ -511,7 +511,7 @@ export default function AdminOrdersPage() {
                           aria-label={`Update status for ${ord.orderNumber}`}
                           disabled={updatingId === ord.id || ord.status === 'cancelled'}
                           onChange={(e) => handleStatusDropdownChange(ord, e.target.value)}
-                          selectClassName={`h-8 text-xs font-semibold ${
+                          selectClassName={`h-8 min-w-28 text-xs font-semibold ${
                             ord.status === 'delivered'
                               ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
                               : ord.status === 'cancelled'

@@ -1,132 +1,60 @@
-# KoraMarket — PostgreSQL Database Design
+# KoraMarket — PostgreSQL 16 Database Design
+
+> **Schema Source:** [`database/schema.sql`](../database/schema.sql) & incremental migrations [`001`–`005`](../database/migrations)  
+> **SaaS Expansion Guide:** [`docs/saas-migration-strategy.md`](./saas-migration-strategy.md)
+
+---
 
 ## 1. Relational Design Principles & Normalization
 
-KoraMarket uses **PostgreSQL 16** with a strictly normalized schema through **Third Normal Form (3NF)**:
+KoraMarket uses **PostgreSQL 16** across **25 normalized tables (3NF)** structured for financial, operational, and historical accuracy:
 
-- **1NF (First Normal Form):** Every column stores an atomic value; repeating groups are extracted into dedicated child tables (e.g., `product_images` instead of comma-separated URLs, `order_items` instead of arrays).
-- **2NF (Second Normal Form):** In junction tables (`cart_items`, `order_items`, `reviews`), every non-key attribute depends on the entire relationship, not just one half of it.
-- **3NF (Third Normal Form):** Non-key attributes do not depend on other non-key attributes. For example, `products` stores only `category_id` (not duplicated category name or description).
-- **Intentional Historical Snapshots (Domain Best Practice):** In e-commerce, product prices, product names, and user addresses change over time, but a past receipt must remain historically accurate. Therefore, `orders.shipping_address_snapshot` (`JSONB`) and `order_items.product_name_snapshot` / `unit_price_snapshot` deliberately freeze values at the exact moment an order is placed.
-
----
-
-## 2. Entity-Relationship Diagram
-
-```mermaid
-erDiagram
-    USERS ||--o{ ADDRESSES : "saves"
-    USERS ||--o| CARTS : "owns"
-    USERS ||--o{ ORDERS : "places"
-    USERS ||--o{ REVIEWS : "submits"
-
-    CATEGORIES ||--o{ PRODUCTS : "groups"
-    PRODUCTS ||--o{ PRODUCT_IMAGES : "displays"
-    PRODUCTS ||--o{ REVIEWS : "receives"
-
-    CARTS ||--o{ CART_ITEMS : "contains"
-    PRODUCTS ||--o{ CART_ITEMS : "added_to"
-
-    ORDERS ||--|{ ORDER_ITEMS : "includes"
-    PRODUCTS ||--o{ ORDER_ITEMS : "purchased_as"
-    ORDERS ||--|| PAYMENTS : "paid_via"
-```
+- **1NF & 2NF Strictness:** Repeated media (`product_images`), SKU options (`product_variants`), parcel allocations (`shipment_items`), and return lines (`return_items`) live in normalized child tables rather than arrays or unstructured JSON blobs.
+- **3NF & Intentional Purchase Snapshots:** `orders.shipping_address_snapshot`, `order_items` (`product_name_snapshot`, `product_sku_snapshot`, `variant_title_snapshot`, `unit_price_snapshot`), and `purchase_order_items` preserve point-in-time prices and names so future catalog/address edits never mutate past receipts.
+- **Append-Only Ledger Enforcement:** Both `inventory_movements` and `audit_logs` enforce PostgreSQL `BEFORE UPDATE OR DELETE` triggers to prevent silent overwrites or deletions.
 
 ---
 
-## 3. Relationship Summary
+## 2. Domain Entity Map (25 Tables)
 
-| Cardinality | Entities | Implementation |
-|---|---|---|
-| **One-to-One (1:1)** | `users` ↔ `carts` | `carts.user_id` has both `FOREIGN KEY` and `UNIQUE` constraint (one persistent active cart per user). |
-| **One-to-One (1:1)** | `orders` ↔ `payments` | `payments.order_id` has `FOREIGN KEY` and `UNIQUE` constraint (one payment record per order for MVP). |
-| **One-to-Many (1:N)** | `users` → `addresses` | One user can save multiple shipping addresses. |
-| **One-to-Many (1:N)** | `users` → `orders` | One customer can place many orders over time. |
-| **One-to-Many (1:N)** | `categories` → `products` | One category contains many products. |
-| **One-to-Many (1:N)** | `products` → `product_images` | One product can have multiple gallery images. |
-| **One-to-Many (1:N)** | `orders` → `order_items` | One order contains one or more line items. |
-| **Many-to-Many (M:N)** | `carts` ↔ `products` | Resolved via `cart_items` with `UNIQUE(cart_id, product_id)` and `quantity`. |
-| **Many-to-Many (M:N)** | `orders` ↔ `products` | Resolved via `order_items` storing `quantity` and price/name snapshots. |
-| **Many-to-Many (M:N)** | `users` ↔ `products` | Resolved via `reviews` with `UNIQUE(user_id, product_id)` so each customer reviews a product at most once. |
+### A. Identity, Security & Store Configuration
+1. `users` — Accounts (`customer`, `staff`, `manager`, `admin`), granular `permissions` JSONB, `email_verified`, SHA-256 recovery/verification token hashes, `last_login_at`, `admin_notes`.
+2. `addresses` — Customer shipping addresses with partial unique index guaranteeing one default address per user.
+3. `store_settings` — Business configuration (`store_key = 'default'`), branding, currency/locale/timezone, inclusive/exclusive tax settings, shipping rules, checkout switches, policies.
+4. `audit_logs` — Append-only operational ledger recording actor identity, action, resource type/ID, summary, and metadata.
 
----
+### B. Catalog, Variants & Moderation
+5. `categories` — Hierarchical departments via self-referencing `parent_id`.
+6. `products` — Core catalog items (`draft` / `active` / `archived`), pricing (`price`, `compare_at_price`, `cost_price`), `has_variants`, SEO metadata, and soft-delete fields (`deleted_at`).
+7. `product_images` — Ordered multi-image galleries per product with `is_primary` flag.
+8. `product_variants` — Individual sellable SKUs with `option_values` JSONB, variant pricing, stock counts, and optional image override.
+9. `reviews` — Ratings (`1..5`), written reviews, moderation `status` (`pending | approved | hidden | flagged`), and `admin_reply`.
 
-## 4. Table Definitions (11 Entities)
+### C. Multi-Location Inventory & Purchasing
+10. `inventory_locations` — Physical warehouses, stores, and fulfillment hubs (`is_default` enforced via partial unique index).
+11. `inventory_levels` — `(location_id, product_id, variant_id)` tracking `on_hand_quantity`, `reserved_quantity`, `unavailable_quantity` (damaged/quarantine), and `reorder_point`.
+12. `inventory_movements` — Immutable stock ledger tracking quantity/reserved/unavailable deltas, before/after snapshots, movement type, reason, and reference.
+13. `stock_reservations` — Active/committed/released/expired holds with automatic expiration sweeps.
+14. `suppliers` — Wholesale vendor profiles, payment terms, and lead times.
+15. `purchase_orders` — Procurement headers (`draft | ordered | partially_received | received | cancelled`) linked to destination `location_id`.
+16. `purchase_order_items` — Ordered vs received quantities and purchase unit costs.
 
-### 1. `users`
-Stores customer and administrator accounts.
-- **PK:** `id SERIAL PRIMARY KEY`
-- **Columns:** `full_name VARCHAR(120) NOT NULL`, `email VARCHAR(255) NOT NULL UNIQUE`, `password_hash VARCHAR(255) NOT NULL`, `phone VARCHAR(30)`, `role VARCHAR(20) NOT NULL DEFAULT 'customer'`, `is_active BOOLEAN NOT NULL DEFAULT TRUE`, `created_at TIMESTAMPTZ`, `updated_at TIMESTAMPTZ`
-- **Constraints:** `CHECK (role IN ('customer', 'admin'))`
-
-### 2. `addresses`
-Stores reusable customer shipping addresses.
-- **PK:** `id SERIAL PRIMARY KEY`
-- **FK:** `user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE`
-- **Columns:** `label VARCHAR(50)`, `recipient_name VARCHAR(120) NOT NULL`, `phone VARCHAR(30) NOT NULL`, `street_line1 VARCHAR(255) NOT NULL`, `street_line2 VARCHAR(255)`, `city VARCHAR(100) NOT NULL`, `state VARCHAR(100) NOT NULL`, `postal_code VARCHAR(30) NOT NULL`, `country VARCHAR(100) NOT NULL DEFAULT 'United States'`, `is_default BOOLEAN NOT NULL DEFAULT FALSE`, `created_at`, `updated_at`
-
-### 3. `categories`
-Organizes products into storefront departments.
-- **PK:** `id SERIAL PRIMARY KEY`
-- **Columns:** `name VARCHAR(100) NOT NULL UNIQUE`, `slug VARCHAR(120) NOT NULL UNIQUE`, `description TEXT`, `image_url TEXT`, `created_at`, `updated_at`
-
-### 4. `products`
-Core catalog items with inventory tracking and soft-delete safeguards.
-- **PK:** `id SERIAL PRIMARY KEY`
-- **FK:** `category_id INTEGER NOT NULL REFERENCES categories(id) ON DELETE RESTRICT`
-- **Columns:** `name VARCHAR(180) NOT NULL`, `slug VARCHAR(200) NOT NULL UNIQUE`, `sku VARCHAR(64) NOT NULL UNIQUE`, `short_description VARCHAR(300)`, `description TEXT NOT NULL`, `price NUMERIC(10,2) NOT NULL`, `compare_at_price NUMERIC(10,2)`, `stock_quantity INTEGER NOT NULL DEFAULT 0`, `low_stock_threshold INTEGER NOT NULL DEFAULT 5`, `is_featured BOOLEAN NOT NULL DEFAULT FALSE`, `is_active BOOLEAN NOT NULL DEFAULT TRUE`, `deleted_at TIMESTAMPTZ`, `created_at`, `updated_at`
-- **Constraints:** `CHECK (price >= 0)`, `CHECK (compare_at_price IS NULL OR compare_at_price >= price)`, `CHECK (stock_quantity >= 0)`
-
-### 5. `product_images`
-Stores one or more images per product for gallery viewing.
-- **PK:** `id SERIAL PRIMARY KEY`
-- **FK:** `product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE`
-- **Columns:** `image_url TEXT NOT NULL`, `alt_text VARCHAR(200)`, `is_primary BOOLEAN NOT NULL DEFAULT FALSE`, `sort_order INTEGER NOT NULL DEFAULT 0`, `created_at`
-
-### 6. `carts`
-Persistent active cart container per registered customer.
-- **PK:** `id SERIAL PRIMARY KEY`
-- **FK:** `user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE`
-- **Columns:** `created_at`, `updated_at`
-
-### 7. `cart_items`
-Line items inside a user's shopping cart.
-- **PK:** `id SERIAL PRIMARY KEY`
-- **FKs:** `cart_id INTEGER NOT NULL REFERENCES carts(id) ON DELETE CASCADE`, `product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE`
-- **Columns:** `quantity INTEGER NOT NULL`, `created_at`, `updated_at`
-- **Constraints:** `UNIQUE (cart_id, product_id)`, `CHECK (quantity > 0)`
-
-### 8. `orders`
-Immutable order headers with financial breakdown and shipping snapshot.
-- **PK:** `id SERIAL PRIMARY KEY`
-- **FK:** `user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT`
-- **Columns:** `order_number VARCHAR(40) NOT NULL UNIQUE`, `status VARCHAR(25) NOT NULL DEFAULT 'pending'`, `subtotal NUMERIC(10,2) NOT NULL`, `shipping_fee NUMERIC(10,2) NOT NULL DEFAULT 0`, `tax_amount NUMERIC(10,2) NOT NULL DEFAULT 0`, `total_amount NUMERIC(10,2) NOT NULL`, `shipping_address_snapshot JSONB NOT NULL`, `notes TEXT`, `created_at`, `updated_at`
-- **Constraints:** `CHECK (status IN ('pending', 'confirmed', 'processing', 'shipped', 'delivered', 'cancelled'))`, `CHECK (subtotal >= 0 AND shipping_fee >= 0 AND tax_amount >= 0 AND total_amount >= 0)`
-
-### 9. `order_items`
-Line items frozen at checkout time.
-- **PK:** `id SERIAL PRIMARY KEY`
-- **FKs:** `order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE`, `product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE RESTRICT`
-- **Columns:** `product_name_snapshot VARCHAR(180) NOT NULL`, `product_sku_snapshot VARCHAR(64) NOT NULL`, `product_image_snapshot TEXT`, `unit_price_snapshot NUMERIC(10,2) NOT NULL`, `quantity INTEGER NOT NULL`, `line_total NUMERIC(10,2) NOT NULL`
-- **Constraints:** `CHECK (unit_price_snapshot >= 0)`, `CHECK (quantity > 0)`, `CHECK (line_total >= 0)`
-
-### 10. `payments`
-Tracks Cash on Delivery or Simulated Demo Payment status per order.
-- **PK:** `id SERIAL PRIMARY KEY`
-- **FK:** `order_id INTEGER NOT NULL UNIQUE REFERENCES orders(id) ON DELETE CASCADE`
-- **Columns:** `payment_method VARCHAR(30) NOT NULL`, `payment_status VARCHAR(30) NOT NULL DEFAULT 'pending'`, `amount NUMERIC(10,2) NOT NULL`, `transaction_ref VARCHAR(100) UNIQUE`, `paid_at TIMESTAMPTZ`, `created_at`, `updated_at`
-- **Constraints:** `CHECK (payment_method IN ('cash_on_delivery', 'simulated_card'))`, `CHECK (payment_status IN ('pending', 'simulated_paid', 'failed', 'refunded'))`, `CHECK (amount >= 0)`
-
-### 11. `reviews`
-Customer star ratings and written reviews per product.
-- **PK:** `id SERIAL PRIMARY KEY`
-- **FKs:** `user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE`, `product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE`
-- **Columns:** `rating SMALLINT NOT NULL`, `title VARCHAR(150)`, `comment TEXT NOT NULL`, `created_at`, `updated_at`
-- **Constraints:** `UNIQUE (user_id, product_id)`, `CHECK (rating BETWEEN 1 AND 5)`
+### D. Promotions, Carts, Checkout, Fulfillment & Returns
+17. `coupons` — Promo rules (`percentage | fixed_amount | free_shipping`), min order thresholds, caps, and redemption counts.
+18. `carts` — Persistent active cart per user (`coupon_id` FK).
+19. `cart_items` — Variant-aware cart lines with clean NULL-safe uniqueness on `(cart_id, product_id, variant_id)`.
+20. `orders` — Order headers with `idempotency_key` (`UNIQUE (user_id, idempotency_key)`), promo snapshot, financial totals, `status`, `fulfillment_status`, and `return_status`.
+21. `order_items` — Frozen line snapshots with optional `variant_id`.
+22. `payments` — Primary payment state including `collected` COD state, `refunded_amount`, `collected_by`, `collected_at`.
+23. `payment_attempts` — Chronological attempt history (`pending`, `authorized`, `simulated_paid`, `paid`, `collected`, `failed`, `refunded`, `voided`).
+24. `shipments` & `shipment_items` — Multi-parcel fulfillment tracking (`preparing | packed | shipped | in_transit | delivered | returned`), carrier, and tracking numbers.
+25. `returns` & `return_items` — Customer/admin RMAs (`requested | approved | received | refunded | rejected`), warehouse restock destination/condition (`sellable | damaged`), and refund totals.
 
 ---
 
-## 5. Planned Indexes & Triggers
+## 3. Core Database Triggers & Constraints
 
-- **Indexes:** Foreign key indexes on `addresses(user_id)`, `products(category_id)`, `product_images(product_id)`, `cart_items(cart_id)`, `orders(user_id)`, `order_items(order_id)`, `reviews(product_id)`; composite query indexes on `products(is_active, price)` and `orders(status, created_at DESC)`.
-- **Trigger:** Shared PL/pgSQL function `set_updated_at()` attached via `BEFORE UPDATE` triggers on all tables containing `updated_at`.
+- **`trg_*_updated_at` (`set_updated_at()`):** Automatically refreshes `updated_at` on row modifications across mutable entities.
+- **`trg_inventory_movements_immutable`:** Blocks `UPDATE` or `DELETE` statements on `inventory_movements`.
+- **`trg_audit_logs_immutable`:** Blocks `UPDATE` or `DELETE` statements on `audit_logs`.
+- **Financial & Quantity Guards:** Non-negative checks on prices, stock counts, shipment/return item bounds, and `UNIQUE(user_id, idempotency_key)` preventing duplicate order creation under retry concurrency.

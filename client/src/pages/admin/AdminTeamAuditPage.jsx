@@ -363,28 +363,27 @@ export default function AdminTeamAuditPage() {
                 <table className="w-full text-left text-xs">
                   <thead className="border-b border-stone-200 bg-stone-50/75 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                     <tr>
-                      <th className="px-4 py-3">Timestamp</th>
-                      <th className="px-4 py-3">Actor</th>
-                      <th className="px-4 py-3">Action</th>
-                      <th className="px-4 py-3">Resource</th>
-                      <th className="px-4 py-3">Summary</th>
+                      <th className="px-3 py-3">Timestamp</th>
+                      <th className="px-3 py-3">Actor</th>
+                      <th className="px-3 py-3">Event &amp; Resource</th>
+                      <th className="px-3 py-3">Summary</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-stone-100 text-slate-700">
                     {auditLogs.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
+                        <td colSpan={4} className="px-4 py-8 text-center text-slate-400">
                           No audit log events match your filter criteria.
                         </td>
                       </tr>
                     ) : (
                       auditLogs.map((log) => (
                         <tr key={log.id} className="hover:bg-stone-50/60">
-                          <td className="px-4 py-3 whitespace-nowrap text-slate-500">
+                          <td className="px-3 py-2.5 whitespace-nowrap text-slate-500">
                             {formatDateTime(log.createdAt)}
                           </td>
-                          <td className="px-4 py-3">
-                            <p className="font-semibold text-slate-900">
+                          <td className="px-3 py-2.5">
+                            <p className="max-w-44 truncate font-semibold text-slate-900" title={log.actorEmail || 'System'}>
                               {log.actorEmail || 'System'}
                             </p>
                             {log.actorRole && (
@@ -393,16 +392,18 @@ export default function AdminTeamAuditPage() {
                               </span>
                             )}
                           </td>
-                          <td className="px-4 py-3">
+                          <td className="px-3 py-2.5">
                             <span className="rounded bg-stone-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-800">
                               {log.action}
                             </span>
+                            <p className="mt-0.5 font-mono text-[10px] text-slate-500">
+                              {log.resourceType}
+                              {log.resourceId ? ` #${log.resourceId}` : ''}
+                            </p>
                           </td>
-                          <td className="px-4 py-3 font-mono text-[11px] text-slate-500">
-                            {log.resourceType}
-                            {log.resourceId ? ` #${log.resourceId}` : ''}
+                          <td className="px-3 py-2.5 max-w-xs whitespace-normal break-words text-slate-700">
+                            {log.summary}
                           </td>
-                          <td className="px-4 py-3 text-slate-700">{log.summary}</td>
                         </tr>
                       ))
                     )}
