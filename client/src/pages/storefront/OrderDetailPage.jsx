@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
-  AlertTriangle,
   ArrowLeft,
   Check,
   CheckCircle2,
@@ -13,9 +12,18 @@ import {
 } from 'lucide-react';
 import { cancelOrderRequest, getOrderByIdRequest } from '../../services/orderService.js';
 import useToast from '../../hooks/useToast.js';
-import { extractApiError, formatCurrency, formatDate } from '../../utils/formatters.js';
+import {
+  extractApiError,
+  formatCurrency,
+  formatDate,
+  getPaymentStatusMeta,
+} from '../../utils/formatters.js';
+import AccountNav from '../../components/common/AccountNav.jsx';
 import Badge from '../../components/common/Badge.jsx';
+import Breadcrumbs from '../../components/common/Breadcrumbs.jsx';
 import Button from '../../components/common/Button.jsx';
+import ConfirmDialog from '../../components/common/ConfirmDialog.jsx';
+import SafeImage from '../../components/common/SafeImage.jsx';
 import { ErrorState, LoadingSpinner } from '../../components/common/StateBlocks.jsx';
 
 const TIMELINE_STEPS = [
@@ -69,7 +77,7 @@ export default function OrderDetailPage() {
 
   if (loading) {
     return (
-      <div className="mx-auto max-w-4xl px-4 py-20">
+      <div className="mx-auto max-w-4xl px-4 py-12">
         <LoadingSpinner label="Loading order details..." />
       </div>
     );
@@ -77,7 +85,7 @@ export default function OrderDetailPage() {
 
   if (error || !order) {
     return (
-      <div className="mx-auto max-w-2xl px-4 py-20">
+      <div className="mx-auto max-w-2xl px-4 py-12">
         <ErrorState title="Order not found" message={error} onRetry={fetchOrder} />
       </div>
     );
@@ -86,101 +94,78 @@ export default function OrderDetailPage() {
   const isCancelled = order.status === 'cancelled';
   const currentStepIdx = TIMELINE_STEPS.findIndex((s) => s.key === order.status);
   const canCancel = order.status === 'pending' || order.status === 'confirmed';
+  const paymentMeta = getPaymentStatusMeta(order.payment);
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-10 sm:px-6 lg:px-8">
-      {/* Back button & Title */}
-      <div className="flex flex-col gap-3 border-b border-stone-200 pb-6 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <Link
-            to="/orders"
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-brand-600"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            Back to Orders
-          </Link>
-          <div className="mt-2 flex flex-wrap items-center gap-3">
-            <h1 className="font-display text-2xl font-extrabold text-slate-900">
-              Order {order.orderNumber}
-            </h1>
-            <Badge
-              variant={isCancelled ? 'danger' : order.status === 'delivered' ? 'success' : 'brand'}
-              className="uppercase tracking-wider"
-            >
-              {order.status}
-            </Badge>
-          </div>
-          <p className="mt-1 text-xs text-slate-400">
-            Placed on {formatDate(order.createdAt)} &bull; {order.items.length} unique line item(s)
-          </p>
-        </div>
+    <div className="mx-auto max-w-5xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+      <Breadcrumbs
+        items={[
+          { label: 'Home', to: '/' },
+          { label: 'Orders', to: '/orders' },
+          { label: order.orderNumber },
+        ]}
+      />
 
-        {canCancel && (
+      {/* Title & Cancel Action */}
+      <div className="mt-4 border-b border-stone-200 pb-5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
+            <Link
+              to="/orders"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-brand-600"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              Back to Orders
+            </Link>
+            <div className="mt-2 flex flex-wrap items-center gap-2.5">
+              <h1 className="font-display text-2xl font-extrabold text-slate-900">
+                Order {order.orderNumber}
+              </h1>
+              <Badge
+                variant={isCancelled ? 'danger' : order.status === 'delivered' ? 'success' : 'brand'}
+                className="uppercase tracking-wider"
+              >
+                {order.status}
+              </Badge>
+            </div>
+            <p className="mt-1 text-xs tabular-nums text-slate-500">
+              Placed on {formatDate(order.createdAt)} &bull; {order.items.length} unique line item(s)
+            </p>
+          </div>
+
+          {canCancel && (
             <Button
               variant="outline"
               size="sm"
               onClick={() => setShowCancelConfirm(true)}
-              className="text-red-600 border-red-200 hover:bg-red-50"
+              className="w-fit border-red-200 text-red-600 hover:bg-red-50"
             >
               Cancel Order
             </Button>
-          </div>
-        )}
+          )}
+        </div>
+
+        <AccountNav />
       </div>
 
-      {/* Cancel Confirmation Prompt */}
-      {showCancelConfirm && (
-        <div className="mt-6 rounded-2xl border border-red-200 bg-red-50/70 p-5">
-          <div className="flex items-start gap-3">
-            <AlertTriangle className="h-5 w-5 shrink-0 text-red-600" />
-            <div className="flex-1">
-              <h3 className="text-sm font-bold text-slate-900">Cancel this order?</h3>
-              <p className="mt-1 text-xs text-slate-600">
-                Are you sure you want to cancel order <strong>{order.orderNumber}</strong>? Your
-                reserved inventory will be restored immediately, and any simulated payment will be marked refunded.
-              </p>
-              <div className="mt-3 flex gap-2">
-                <Button
-                  variant="danger"
-                  size="sm"
-                  loading={cancelling}
-                  onClick={handleCancelOrder}
-                >
-                  Yes, Cancel Order
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={cancelling}
-                  onClick={() => setShowCancelConfirm(false)}
-                >
-                  Keep Order
-                </Button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Visual Tracking Timeline */}
-      <div className="mt-8 rounded-2xl border border-stone-200 bg-white p-6 shadow-xs">
+      <div className="mt-6 rounded-2xl border border-stone-200 bg-white p-5 shadow-xs sm:p-6">
         <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
           Order Status Tracker
         </h2>
 
         {isCancelled ? (
           <div className="mt-4 flex items-center gap-3 rounded-xl bg-red-50 p-4 text-red-800">
-            <XCircle className="h-6 w-6 shrink-0 text-red-600" />
+            <XCircle className="h-6 w-6 shrink-0 text-red-600" aria-hidden="true" />
             <div>
               <p className="text-sm font-bold">This order was cancelled</p>
               <p className="text-xs text-red-700">
-                Items were returned to available inventory and any associated payments were marked refunded.
+                Items were returned to available inventory and any associated simulated payment was marked refunded.
               </p>
             </div>
           </div>
         ) : (
-          <div className="mt-6 grid grid-cols-2 gap-4 sm:grid-cols-5">
+          <div className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-5">
             {TIMELINE_STEPS.map((step, idx) => {
               const Icon = step.icon;
               const isPastOrCurrent = currentStepIdx >= idx;
@@ -189,18 +174,18 @@ export default function OrderDetailPage() {
               return (
                 <div key={step.key} className="flex flex-col items-center text-center">
                   <div
-                    className={`flex h-11 w-11 items-center justify-center rounded-2xl transition-all ${
+                    className={`flex h-10 w-10 items-center justify-center rounded-2xl transition-all ${
                       isCurrent
-                        ? 'bg-brand-500 text-white shadow-md ring-4 ring-brand-500/20'
+                        ? 'bg-brand-500 text-white shadow-sm ring-4 ring-brand-500/20'
                         : isPastOrCurrent
                           ? 'bg-emerald-100 text-emerald-700'
                           : 'bg-stone-100 text-stone-400'
                     }`}
                   >
-                    <Icon className="h-5 w-5" />
+                    <Icon className="h-5 w-5" aria-hidden="true" />
                   </div>
                   <span
-                    className={`mt-2.5 text-xs font-bold ${
+                    className={`mt-2 text-xs font-bold ${
                       isCurrent
                         ? 'text-brand-600'
                         : isPastOrCurrent
@@ -210,9 +195,6 @@ export default function OrderDetailPage() {
                   >
                     {step.label}
                   </span>
-                  {isCurrent && (
-                    <span className="mt-0.5 inline-block h-1.5 w-1.5 rounded-full bg-brand-500" />
-                  )}
                 </div>
               );
             })}
@@ -221,33 +203,33 @@ export default function OrderDetailPage() {
       </div>
 
       {/* Split Details Section */}
-      <div className="mt-8 grid grid-cols-1 gap-8 lg:grid-cols-12">
+      <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Left: Items breakdown */}
-        <div className="space-y-6 lg:col-span-8">
-          <div className="rounded-2xl border border-stone-200 bg-white p-6 shadow-xs">
+        <div className="lg:col-span-8">
+          <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs sm:p-6">
             <h2 className="font-display text-base font-bold text-slate-900">Line Items Snapshot</h2>
             <div className="mt-4 divide-y divide-stone-100">
               {order.items.map((item) => (
-                <div key={item.id} className="flex items-center justify-between py-3.5">
-                  <div className="flex items-center gap-3.5">
+                <div key={item.id} className="flex items-center justify-between gap-4 py-3.5">
+                  <div className="flex min-w-0 items-center gap-3.5">
                     <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-stone-200 bg-stone-100">
-                      {item.primaryImage && (
-                        <img
-                          src={item.primaryImage}
-                          alt={item.productName}
-                          className="h-full w-full object-cover"
-                        />
-                      )}
+                      <SafeImage
+                        src={item.primaryImage}
+                        alt={item.productName}
+                        iconSizeClass="h-6 w-6"
+                      />
                     </div>
-                    <div>
-                      <h3 className="text-sm font-bold text-slate-900">{item.productName}</h3>
-                      <p className="text-xs text-slate-400">SKU: {item.sku}</p>
-                      <p className="mt-1 text-xs text-slate-500">
+                    <div className="min-w-0">
+                      <h3 className="truncate text-sm font-bold text-slate-900">
+                        {item.productName}
+                      </h3>
+                      <p className="font-mono text-xs text-slate-400">SKU: {item.sku}</p>
+                      <p className="mt-0.5 text-xs tabular-nums text-slate-500">
                         {item.quantity} &times; {formatCurrency(item.unitPrice)}
                       </p>
                     </div>
                   </div>
-                  <span className="font-display text-sm font-bold text-slate-900">
+                  <span className="shrink-0 font-display text-sm font-bold tabular-nums text-slate-900">
                     {formatCurrency(item.lineTotal)}
                   </span>
                 </div>
@@ -255,24 +237,28 @@ export default function OrderDetailPage() {
             </div>
 
             {/* Financials */}
-            <div className="mt-6 border-t border-stone-200 pt-4 space-y-2 text-xs text-slate-600">
+            <div className="mt-5 space-y-2 border-t border-stone-200 pt-4 text-xs text-slate-600">
               <div className="flex justify-between">
                 <span>Subtotal</span>
-                <span className="font-semibold text-slate-900">{formatCurrency(order.subtotal)}</span>
+                <span className="font-semibold tabular-nums text-slate-900">
+                  {formatCurrency(order.subtotal)}
+                </span>
               </div>
               <div className="flex justify-between">
                 <span>Shipping</span>
-                <span className="font-semibold">
+                <span className="font-semibold tabular-nums">
                   {order.shippingFee === 0 ? 'FREE' : formatCurrency(order.shippingFee)}
                 </span>
               </div>
               <div className="flex justify-between">
                 <span>Tax (8%)</span>
-                <span className="font-semibold text-slate-900">{formatCurrency(order.taxAmount)}</span>
+                <span className="font-semibold tabular-nums text-slate-900">
+                  {formatCurrency(order.taxAmount)}
+                </span>
               </div>
-              <div className="border-t border-stone-100 pt-2 flex justify-between text-base font-bold text-slate-900">
+              <div className="flex justify-between border-t border-stone-100 pt-2.5 text-base font-bold text-slate-900">
                 <span>Total Amount</span>
-                <span className="font-display text-lg font-extrabold text-slate-900">
+                <span className="font-display text-lg font-extrabold tabular-nums text-slate-900">
                   {formatCurrency(order.totalAmount)}
                 </span>
               </div>
@@ -281,11 +267,11 @@ export default function OrderDetailPage() {
         </div>
 
         {/* Right: Shipping + Payment Cards */}
-        <div className="space-y-6 lg:col-span-4">
+        <div className="space-y-5 lg:col-span-4">
           {/* Shipping Snapshot Card */}
           <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs">
             <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
-              <Truck className="h-4 w-4 text-brand-600" />
+              <Truck className="h-4 w-4 text-brand-600" aria-hidden="true" />
               Delivery Destination
             </div>
             <p className="mt-3 text-sm font-bold text-slate-900">
@@ -302,7 +288,7 @@ export default function OrderDetailPage() {
             <p className="text-xs text-slate-500">{order.shippingAddress.country}</p>
             <p className="mt-2 text-xs text-slate-500">Phone: {order.shippingAddress.phone}</p>
             {order.notes && (
-              <div className="mt-3 rounded-lg bg-stone-50 p-2 text-xs text-slate-600 italic">
+              <div className="mt-3 rounded-lg bg-stone-50 p-2.5 text-xs italic text-slate-600">
                 &ldquo;{order.notes}&rdquo;
               </div>
             )}
@@ -311,11 +297,11 @@ export default function OrderDetailPage() {
           {/* Payment Snapshot Card */}
           <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs">
             <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
-              <ShieldCheck className="h-4 w-4 text-brand-600" />
+              <ShieldCheck className="h-4 w-4 text-brand-600" aria-hidden="true" />
               Payment Information
             </div>
-            <div className="mt-3 space-y-2 text-xs text-slate-600">
-              <div className="flex justify-between">
+            <div className="mt-3 space-y-2.5 text-xs text-slate-600">
+              <div className="flex justify-between gap-2">
                 <span>Method:</span>
                 <strong className="text-slate-900">
                   {order.payment?.paymentMethod === 'simulated_card'
@@ -323,22 +309,12 @@ export default function OrderDetailPage() {
                     : 'Cash on Delivery'}
                 </strong>
               </div>
-              <div className="flex justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span>Status:</span>
-                <Badge
-                  variant={
-                    order.payment?.paymentStatus === 'simulated_paid'
-                      ? 'success'
-                      : order.payment?.paymentStatus === 'refunded'
-                        ? 'neutral'
-                        : 'warning'
-                  }
-                >
-                  {order.payment?.paymentStatus}
-                </Badge>
+                <Badge variant={paymentMeta.variant}>{paymentMeta.label}</Badge>
               </div>
               {order.payment?.transactionRef && (
-                <div className="flex justify-between">
+                <div className="flex justify-between gap-2">
                   <span>Reference:</span>
                   <span className="font-mono text-slate-500">{order.payment.transactionRef}</span>
                 </div>
@@ -347,6 +323,17 @@ export default function OrderDetailPage() {
           </div>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={showCancelConfirm}
+        title={`Cancel order ${order.orderNumber}?`}
+        description="Your reserved inventory will be restored immediately and any simulated card payment will be marked refunded."
+        confirmLabel="Yes, Cancel Order"
+        cancelLabel="Keep Order"
+        loading={cancelling}
+        onConfirm={handleCancelOrder}
+        onCancel={() => setShowCancelConfirm(false)}
+      />
     </div>
   );
 }

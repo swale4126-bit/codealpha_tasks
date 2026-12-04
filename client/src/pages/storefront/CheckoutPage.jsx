@@ -1,15 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import {
-  Banknote,
-  CheckCircle2,
-  CreditCard,
-  MapPin,
-  Plus,
-  ShieldCheck,
-  ShoppingBag,
-  Truck,
-} from 'lucide-react';
+import { Banknote, CreditCard, ShieldCheck, ShoppingBag, User } from 'lucide-react';
 import useAuth from '../../hooks/useAuth.js';
 import useCart from '../../hooks/useCart.js';
 import useToast from '../../hooks/useToast.js';
@@ -17,8 +8,11 @@ import { getAddresses, createAddress } from '../../services/addressService.js';
 import { createOrderRequest } from '../../services/orderService.js';
 import { extractApiError, formatCurrency } from '../../utils/formatters.js';
 import Badge from '../../components/common/Badge.jsx';
+import Breadcrumbs from '../../components/common/Breadcrumbs.jsx';
 import Button from '../../components/common/Button.jsx';
-import { LoadingSpinner } from '../../components/common/StateBlocks.jsx';
+import { Input, Textarea } from '../../components/common/FormField.jsx';
+import SafeImage from '../../components/common/SafeImage.jsx';
+import { EmptyState, LoadingSpinner } from '../../components/common/StateBlocks.jsx';
 
 export default function CheckoutPage() {
   const { user } = useAuth();
@@ -40,6 +34,7 @@ export default function CheckoutPage() {
     postalCode: '',
     country: 'United States',
   });
+  const [fieldErrors, setFieldErrors] = useState({});
 
   const [paymentMethod, setPaymentMethod] = useState('simulated_card');
   const [notes, setNotes] = useState('');
@@ -63,9 +58,16 @@ export default function CheckoutPage() {
       .finally(() => setLoadingInitial(false));
   }, [toast]);
 
+  const updateAddressField = (field, value) => {
+    setNewAddress((prev) => ({ ...prev, [field]: value }));
+    if (fieldErrors[field]) {
+      setFieldErrors((prev) => ({ ...prev, [field]: '' }));
+    }
+  };
+
   if (loadingInitial) {
     return (
-      <div className="mx-auto max-w-4xl px-4 py-20">
+      <div className="mx-auto max-w-4xl px-4 py-12">
         <LoadingSpinner label="Preparing your checkout session..." />
       </div>
     );
@@ -73,38 +75,53 @@ export default function CheckoutPage() {
 
   if (cart.items.length === 0) {
     return (
-      <div className="mx-auto max-w-xl px-4 py-20 text-center">
-        <ShoppingBag className="mx-auto h-12 w-12 text-stone-400" />
-        <h2 className="mt-4 font-display text-xl font-bold text-slate-900">Your cart is empty</h2>
-        <p className="mt-2 text-sm text-slate-500">
-          Add some products to your cart before proceeding to checkout.
-        </p>
-        <Link
-          to="/products"
-          className="mt-6 inline-flex h-11 items-center rounded-xl bg-brand-500 px-6 text-sm font-semibold text-white hover:bg-brand-600"
-        >
-          Browse Catalog
-        </Link>
+      <div className="mx-auto max-w-3xl px-4 py-8 sm:px-6 sm:py-12">
+        <Breadcrumbs
+          items={[
+            { label: 'Home', to: '/' },
+            { label: 'Cart', to: '/cart' },
+            { label: 'Checkout' },
+          ]}
+        />
+        <div className="mt-6">
+          <EmptyState
+            icon={ShoppingBag}
+            title="Your cart is empty"
+            description="Add products to your cart before proceeding to checkout."
+            action={
+              <Link
+                to="/products"
+                className="inline-flex h-10 items-center rounded-xl bg-brand-500 px-5 text-sm font-semibold text-white hover:bg-brand-600"
+              >
+                Browse Catalog
+              </Link>
+            }
+          />
+        </div>
       </div>
     );
   }
+
+  const validateNewAddress = () => {
+    const errors = {};
+    if (!newAddress.recipientName.trim()) errors.recipientName = 'Recipient name is required.';
+    if (!newAddress.phone.trim()) errors.phone = 'Phone number is required.';
+    if (!newAddress.streetLine1.trim()) errors.streetLine1 = 'Street address is required.';
+    if (!newAddress.city.trim()) errors.city = 'City is required.';
+    if (!newAddress.state.trim()) errors.state = 'State / province is required.';
+    if (!newAddress.postalCode.trim()) errors.postalCode = 'Postal code is required.';
+    setFieldErrors(errors);
+    return Object.keys(errors).length === 0;
+  };
 
   const handlePlaceOrder = async (e) => {
     e.preventDefault();
 
     let finalAddressId = selectedAddressId;
-    let finalShippingAddress = null;
 
     if (showNewAddressForm || !selectedAddressId) {
-      if (
-        !newAddress.recipientName ||
-        !newAddress.phone ||
-        !newAddress.streetLine1 ||
-        !newAddress.city ||
-        !newAddress.state ||
-        !newAddress.postalCode
-      ) {
-        toast.error('Please complete all required shipping address fields.');
+      if (!validateNewAddress()) {
+        toast.error('Please review the highlighted shipping fields.');
         return;
       }
 
@@ -121,7 +138,6 @@ export default function CheckoutPage() {
     try {
       const order = await createOrderRequest({
         addressId: finalAddressId || undefined,
-        shippingAddress: finalShippingAddress || undefined,
         paymentMethod,
         notes: notes.trim() || undefined,
       });
@@ -136,20 +152,50 @@ export default function CheckoutPage() {
   };
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
-      <div className="border-b border-stone-200 pb-6">
-        <h1 className="font-display text-3xl font-extrabold text-slate-900">Checkout</h1>
+    <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+      <Breadcrumbs
+        items={[
+          { label: 'Home', to: '/' },
+          { label: 'Cart', to: '/cart' },
+          { label: 'Checkout' },
+        ]}
+      />
+
+      <div className="mt-4 border-b border-stone-200 pb-5">
+        <h1 className="font-display text-2xl font-extrabold text-slate-900 sm:text-3xl">
+          Checkout
+        </h1>
         <p className="mt-1 text-sm text-slate-500">
-          Complete your order with transparent fulfillment and simulated payment.
+          Review your shipping details, choose a payment method, and place your order.
         </p>
       </div>
 
-      <form onSubmit={handlePlaceOrder} className="mt-8 grid grid-cols-1 gap-10 lg:grid-cols-12">
-        {/* Left Form: Shipping + Payment */}
-        <div className="space-y-8 lg:col-span-7">
+      <form onSubmit={handlePlaceOrder} noValidate className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-12 lg:gap-8">
+        {/* Left Form: Contact + Shipping + Payment */}
+        <div className="space-y-6 lg:col-span-7">
+          {/* Contact Information */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-stone-200 bg-white px-5 py-4">
+            <div className="flex items-center gap-3">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-50 text-brand-600">
+                <User className="h-4 w-4" aria-hidden="true" />
+              </div>
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  Customer Account
+                </p>
+                <p className="text-sm font-bold text-slate-900">
+                  {user?.fullName} <span className="font-normal text-slate-500">&middot; {user?.email}</span>
+                </p>
+              </div>
+            </div>
+            <Link to="/profile" className="text-xs font-semibold text-brand-600 hover:underline">
+              Edit Profile
+            </Link>
+          </div>
+
           {/* 1. Shipping Address */}
-          <div className="rounded-2xl border border-stone-200 bg-white p-6">
-            <div className="flex items-center justify-between">
+          <div className="rounded-2xl border border-stone-200 bg-white p-5 sm:p-6">
+            <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand-500 text-xs font-bold text-white">
                   1
@@ -159,10 +205,13 @@ export default function CheckoutPage() {
               {addresses.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => setShowNewAddressForm((v) => !v)}
+                  onClick={() => {
+                    setShowNewAddressForm((v) => !v);
+                    setFieldErrors({});
+                  }}
                   className="cursor-pointer text-xs font-semibold text-brand-600 hover:underline"
                 >
-                  {showNewAddressForm ? 'Select Saved Address' : '+ New Address'}
+                  {showNewAddressForm ? 'Select Saved Address' : '+ Use New Address'}
                 </button>
               )}
             </div>
@@ -172,22 +221,26 @@ export default function CheckoutPage() {
                 {addresses.map((addr) => {
                   const isSelected = selectedAddressId === addr.id;
                   return (
-                    <div
+                    <button
                       key={addr.id}
+                      type="button"
                       onClick={() => setSelectedAddressId(addr.id)}
-                      className={`cursor-pointer rounded-xl border p-4 transition-all ${
+                      aria-pressed={isSelected}
+                      className={`cursor-pointer rounded-xl border p-4 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
                         isSelected
                           ? 'border-brand-500 bg-brand-50/40 ring-2 ring-brand-500/20'
                           : 'border-stone-200 hover:border-stone-300'
                       }`}
                     >
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-bold uppercase tracking-wider text-slate-900">
                           {addr.label}
                         </span>
                         {addr.isDefault && <Badge variant="brand">Default</Badge>}
                       </div>
-                      <p className="mt-2 text-sm font-semibold text-slate-900">{addr.recipientName}</p>
+                      <p className="mt-2 text-sm font-semibold text-slate-900">
+                        {addr.recipientName}
+                      </p>
                       <p className="text-xs text-slate-600">
                         {addr.streetLine1}
                         {addr.streetLine2 ? `, ${addr.streetLine2}` : ''}
@@ -196,98 +249,71 @@ export default function CheckoutPage() {
                         {addr.city}, {addr.state} {addr.postalCode}
                       </p>
                       <p className="mt-1 text-xs text-slate-500">{addr.phone}</p>
-                    </div>
+                    </button>
                   );
                 })}
               </div>
             ) : (
-              <div className="mt-4 space-y-3.5">
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">Recipient Name *</label>
-                    <input
-                      type="text"
-                      required
-                      value={newAddress.recipientName}
-                      onChange={(e) =>
-                        setNewAddress((p) => ({ ...p, recipientName: e.target.value }))
-                      }
-                      className="mt-1 h-10 w-full rounded-xl border border-stone-300 px-3 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">Phone Number *</label>
-                    <input
-                      type="tel"
-                      required
-                      value={newAddress.phone}
-                      onChange={(e) => setNewAddress((p) => ({ ...p, phone: e.target.value }))}
-                      className="mt-1 h-10 w-full rounded-xl border border-stone-300 px-3 text-sm"
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="block text-xs font-semibold text-slate-700">Street Address *</label>
-                    <input
-                      type="text"
-                      required
-                      value={newAddress.streetLine1}
-                      onChange={(e) => setNewAddress((p) => ({ ...p, streetLine1: e.target.value }))}
-                      placeholder="123 Market St"
-                      className="mt-1 h-10 w-full rounded-xl border border-stone-300 px-3 text-sm"
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="block text-xs font-semibold text-slate-700">
-                      Apt / Suite / Unit (optional)
-                    </label>
-                    <input
-                      type="text"
-                      value={newAddress.streetLine2}
-                      onChange={(e) => setNewAddress((p) => ({ ...p, streetLine2: e.target.value }))}
-                      className="mt-1 h-10 w-full rounded-xl border border-stone-300 px-3 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">City *</label>
-                    <input
-                      type="text"
-                      required
-                      value={newAddress.city}
-                      onChange={(e) => setNewAddress((p) => ({ ...p, city: e.target.value }))}
-                      className="mt-1 h-10 w-full rounded-xl border border-stone-300 px-3 text-sm"
-                    />
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700">State *</label>
-                      <input
-                        type="text"
-                        required
-                        value={newAddress.state}
-                        onChange={(e) => setNewAddress((p) => ({ ...p, state: e.target.value }))}
-                        className="mt-1 h-10 w-full rounded-xl border border-stone-300 px-3 text-sm"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700">Postal Code *</label>
-                      <input
-                        type="text"
-                        required
-                        value={newAddress.postalCode}
-                        onChange={(e) =>
-                          setNewAddress((p) => ({ ...p, postalCode: e.target.value }))
-                        }
-                        className="mt-1 h-10 w-full rounded-xl border border-stone-300 px-3 text-sm"
-                      />
-                    </div>
-                  </div>
+              <div className="mt-4 grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                <Input
+                  label="Recipient Name"
+                  required
+                  value={newAddress.recipientName}
+                  error={fieldErrors.recipientName}
+                  onChange={(e) => updateAddressField('recipientName', e.target.value)}
+                />
+                <Input
+                  label="Phone Number"
+                  type="tel"
+                  required
+                  value={newAddress.phone}
+                  error={fieldErrors.phone}
+                  onChange={(e) => updateAddressField('phone', e.target.value)}
+                />
+                <Input
+                  label="Street Address"
+                  required
+                  className="sm:col-span-2"
+                  placeholder="123 Market St"
+                  value={newAddress.streetLine1}
+                  error={fieldErrors.streetLine1}
+                  onChange={(e) => updateAddressField('streetLine1', e.target.value)}
+                />
+                <Input
+                  label="Apt / Suite / Unit (optional)"
+                  className="sm:col-span-2"
+                  value={newAddress.streetLine2}
+                  onChange={(e) => updateAddressField('streetLine2', e.target.value)}
+                />
+                <Input
+                  label="City"
+                  required
+                  value={newAddress.city}
+                  error={fieldErrors.city}
+                  onChange={(e) => updateAddressField('city', e.target.value)}
+                />
+                <div className="grid grid-cols-2 gap-2.5">
+                  <Input
+                    label="State"
+                    required
+                    value={newAddress.state}
+                    error={fieldErrors.state}
+                    onChange={(e) => updateAddressField('state', e.target.value)}
+                  />
+                  <Input
+                    label="Postal Code"
+                    required
+                    value={newAddress.postalCode}
+                    error={fieldErrors.postalCode}
+                    onChange={(e) => updateAddressField('postalCode', e.target.value)}
+                  />
                 </div>
               </div>
             )}
           </div>
 
           {/* 2. Payment Method */}
-          <div className="rounded-2xl border border-stone-200 bg-white p-6">
+          <div className="rounded-2xl border border-stone-200 bg-white p-5 sm:p-6">
             <div className="flex items-center gap-2.5">
               <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand-500 text-xs font-bold text-white">
                 2
@@ -313,19 +339,19 @@ export default function CheckoutPage() {
                   className="mt-1 text-brand-600 focus:ring-brand-500"
                 />
                 <div className="flex-1">
-                  <div className="flex items-center gap-2">
-                    <CreditCard className="h-4 w-4 text-brand-600" />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <CreditCard className="h-4 w-4 text-brand-600" aria-hidden="true" />
                     <span className="text-sm font-bold text-slate-900">
                       Simulated Demo Card (Test Mode)
                     </span>
                     <Badge variant="brand">Instant Confirmation</Badge>
                   </div>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Internship simulation — card details are pre-filled and never billed. Order status
-                    advances immediately to <strong>confirmed</strong>.
+                  <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                    Test-mode simulation — no real card is charged. Order advances immediately to{' '}
+                    <strong>confirmed</strong>.
                   </p>
-                  <div className="mt-2.5 rounded-lg border border-stone-200 bg-white p-2.5 text-xs font-mono text-slate-600">
-                    Demo Card: 4242 •••• •••• 4242 &nbsp;|&nbsp; Exp: 12/28 &nbsp;|&nbsp; CVV: 789
+                  <div className="mt-2.5 rounded-lg border border-stone-200 bg-white px-3 py-2 font-mono text-xs text-slate-600">
+                    Demo Card: 4242 &bull;&bull;&bull;&bull; &bull;&bull;&bull;&bull; 4242 | Exp: 12/28 | CVV: 789
                   </div>
                 </div>
               </label>
@@ -348,12 +374,11 @@ export default function CheckoutPage() {
                 />
                 <div className="flex-1">
                   <div className="flex items-center gap-2">
-                    <Banknote className="h-4 w-4 text-emerald-600" />
+                    <Banknote className="h-4 w-4 text-emerald-600" aria-hidden="true" />
                     <span className="text-sm font-bold text-slate-900">Cash on Delivery (COD)</span>
                   </div>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Pay in cash when your delivery driver arrives at your doorstep. Order status starts
-                    as <strong>pending</strong>.
+                  <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                    Pay in cash upon delivery. Order status starts as <strong>pending</strong>.
                   </p>
                 </div>
               </label>
@@ -361,44 +386,42 @@ export default function CheckoutPage() {
           </div>
 
           {/* 3. Delivery Notes */}
-          <div className="rounded-2xl border border-stone-200 bg-white p-6">
-            <h3 className="text-sm font-bold text-slate-900">Delivery Instructions (optional)</h3>
-            <textarea
+          <div className="rounded-2xl border border-stone-200 bg-white p-5 sm:p-6">
+            <Textarea
+              id="checkout-notes"
+              label="Delivery Instructions (optional)"
               rows={2}
               maxLength={500}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Gate code, drop-off spot, or building access notes..."
-              className="mt-2 w-full rounded-xl border border-stone-300 p-3 text-sm focus:border-brand-500 focus:outline-none"
             />
           </div>
         </div>
 
         {/* Right Column: Order Review */}
         <div className="lg:col-span-5">
-          <div className="sticky top-24 rounded-2xl border border-stone-200 bg-white p-6 shadow-xs space-y-4">
-            <h2 className="font-display text-lg font-bold text-slate-900">Order Items Review</h2>
+          <div className="sticky top-28 space-y-4 rounded-2xl border border-stone-200 bg-white p-5 shadow-xs sm:p-6">
+            <h2 className="font-display text-lg font-bold text-slate-900">Order Summary</h2>
 
             {/* Item list */}
-            <div className="max-h-72 overflow-y-auto divide-y divide-stone-100 pr-1">
+            <div className="max-h-72 divide-y divide-stone-100 overflow-y-auto pr-1">
               {cart.items.map((item) => (
                 <div key={item.itemId || item.productId} className="flex items-center gap-3 py-2.5">
-                  <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg bg-stone-100">
-                    {item.primaryImage && (
-                      <img
-                        src={item.primaryImage}
-                        alt={item.name}
-                        className="h-full w-full object-cover"
-                      />
-                    )}
+                  <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-stone-200 bg-stone-100">
+                    <SafeImage
+                      src={item.primaryImage}
+                      alt={item.name}
+                      iconSizeClass="h-5 w-5"
+                    />
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-xs font-bold text-slate-900">{item.name}</p>
-                    <p className="text-xs text-slate-500">
+                    <p className="text-xs tabular-nums text-slate-500">
                       Qty: {item.quantity} &times; {formatCurrency(item.price)}
                     </p>
                   </div>
-                  <span className="font-display text-xs font-bold text-slate-900">
+                  <span className="font-display text-xs font-bold tabular-nums text-slate-900">
                     {formatCurrency(item.lineTotal || item.price * item.quantity)}
                   </span>
                 </div>
@@ -406,14 +429,16 @@ export default function CheckoutPage() {
             </div>
 
             {/* Financial Totals */}
-            <div className="border-t border-stone-200 pt-3 space-y-2 text-sm">
+            <div className="space-y-2 border-t border-stone-200 pt-3 text-sm">
               <div className="flex justify-between text-slate-600">
                 <span>Subtotal</span>
-                <span className="font-semibold text-slate-900">{formatCurrency(cart.subtotal)}</span>
+                <span className="font-semibold tabular-nums text-slate-900">
+                  {formatCurrency(cart.subtotal)}
+                </span>
               </div>
               <div className="flex justify-between text-slate-600">
                 <span>Shipping</span>
-                <span>
+                <span className="tabular-nums">
                   {cart.shippingFee === 0 ? (
                     <strong className="font-semibold text-emerald-700">FREE</strong>
                   ) : (
@@ -423,11 +448,13 @@ export default function CheckoutPage() {
               </div>
               <div className="flex justify-between text-slate-600">
                 <span>Tax (8%)</span>
-                <span className="font-semibold text-slate-900">{formatCurrency(cart.taxAmount)}</span>
+                <span className="font-semibold tabular-nums text-slate-900">
+                  {formatCurrency(cart.taxAmount)}
+                </span>
               </div>
-              <div className="border-t border-stone-200 pt-2 flex justify-between text-base">
+              <div className="flex justify-between border-t border-stone-200 pt-2.5 text-base">
                 <span className="font-bold text-slate-900">Total Due</span>
-                <span className="font-display text-xl font-extrabold text-slate-900">
+                <span className="font-display text-xl font-extrabold tabular-nums text-slate-900">
                   {formatCurrency(cart.totalAmount)}
                 </span>
               </div>
@@ -437,9 +464,9 @@ export default function CheckoutPage() {
               Place Order &bull; {formatCurrency(cart.totalAmount)}
             </Button>
 
-            <div className="pt-2 flex items-center justify-center gap-2 text-xs text-slate-500">
-              <ShieldCheck className="h-4 w-4 text-brand-600" />
-              Stock is locked atomically during order placement
+            <div className="flex items-center justify-center gap-2 pt-1 text-xs text-slate-500">
+              <ShieldCheck className="h-4 w-4 shrink-0 text-brand-600" aria-hidden="true" />
+              Live warehouse stock is locked atomically during order placement
             </div>
           </div>
         </div>

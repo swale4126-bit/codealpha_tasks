@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ChevronLeft, ChevronRight, Search, SlidersHorizontal, X } from 'lucide-react';
+import { Search, SlidersHorizontal, X } from 'lucide-react';
 import useDebounce from '../../hooks/useDebounce.js';
 import { getCategories } from '../../services/categoryService.js';
 import { getProducts } from '../../services/productService.js';
 import { extractApiError } from '../../utils/formatters.js';
+import Breadcrumbs from '../../components/common/Breadcrumbs.jsx';
 import Button from '../../components/common/Button.jsx';
+import { Input, Select } from '../../components/common/FormField.jsx';
+import Pagination from '../../components/common/Pagination.jsx';
 import ProductCard from '../../components/products/ProductCard.jsx';
 import ProductSkeleton from '../../components/products/ProductSkeleton.jsx';
 import { EmptyState, ErrorState } from '../../components/common/StateBlocks.jsx';
@@ -98,8 +101,10 @@ export default function CatalogPage() {
     fetchCatalog();
   }, [fetchCatalog]);
 
+  const activeCategoryObj = categories.find((c) => c.slug === category);
+  const urlSearch = searchParams.get('search') || '';
   const hasActiveFilters = Boolean(
-    searchParams.get('search') || category || minPrice || maxPrice || minRating || inStock || featured
+    urlSearch || category || minPrice || maxPrice || minRating || inStock || featured
   );
 
   const clearAllFilters = () => {
@@ -107,19 +112,41 @@ export default function CatalogPage() {
     setSearchParams({});
   };
 
+  const pageTitle = activeCategoryObj
+    ? activeCategoryObj.name
+    : featured
+      ? 'Featured Products'
+      : 'Shop Catalog';
+
+  const activeChips = [
+    urlSearch ? { key: 'search', label: `Search: "${urlSearch}"`, onClear: () => { setSearchInput(''); updateParam({ search: '' }); } } : null,
+    category ? { key: 'category', label: `Dept: ${activeCategoryObj?.name || category}`, onClear: () => updateParam({ category: '' }) } : null,
+    minPrice ? { key: 'minPrice', label: `Min: $${minPrice}`, onClear: () => updateParam({ minPrice: '' }) } : null,
+    maxPrice ? { key: 'maxPrice', label: `Max: $${maxPrice}`, onClear: () => updateParam({ maxPrice: '' }) } : null,
+    minRating ? { key: 'minRating', label: `${minRating}+ Stars`, onClear: () => updateParam({ minRating: '' }) } : null,
+    inStock ? { key: 'inStock', label: 'In Stock Only', onClear: () => updateParam({ inStock: false }) } : null,
+    featured ? { key: 'featured', label: 'Featured Only', onClear: () => updateParam({ featured: false }) } : null,
+  ].filter(Boolean);
+
   return (
-    <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
+    <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+      <Breadcrumbs
+        items={[
+          { label: 'Home', to: '/' },
+          activeCategoryObj
+            ? { label: 'Shop', to: '/products' }
+            : { label: featured ? 'Featured' : 'Shop' },
+          ...(activeCategoryObj ? [{ label: activeCategoryObj.name }] : []),
+        ]}
+      />
+
       {/* Header Row */}
-      <div className="flex flex-col gap-4 border-b border-stone-200 pb-6 sm:flex-row sm:items-end sm:justify-between">
+      <div className="mt-4 flex flex-col gap-4 border-b border-stone-200 pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="font-display text-3xl font-extrabold tracking-tight text-slate-900">
-            {category
-              ? categories.find((c) => c.slug === category)?.name || 'Category Catalog'
-              : featured
-                ? 'Featured Products'
-                : 'Shop Catalog'}
+          <h1 className="font-display text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl">
+            {pageTitle}
           </h1>
-          <p className="mt-1 text-sm text-slate-500">
+          <p className="mt-1 text-sm tabular-nums text-slate-600">
             {loading
               ? 'Loading products...'
               : `Showing ${products.length} of ${meta.total} available ${meta.total === 1 ? 'product' : 'products'}`}
@@ -133,35 +160,64 @@ export default function CatalogPage() {
             onClick={() => setMobileFiltersOpen((v) => !v)}
             className="lg:hidden"
           >
-            <SlidersHorizontal className="h-4 w-4" />
-            Filters
+            <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+            {mobileFiltersOpen ? 'Hide Filters' : 'Filters'}
+            {activeChips.length > 0 && (
+              <span className="rounded-full bg-brand-50 px-1.5 py-0.5 text-[11px] font-bold text-brand-700">
+                {activeChips.length}
+              </span>
+            )}
           </Button>
 
           <div className="flex items-center gap-2">
             <label htmlFor="catalog-sort" className="text-xs font-semibold text-slate-600">
               Sort by
             </label>
-            <select
+            <Select
               id="catalog-sort"
               value={sort}
               onChange={(e) => updateParam({ sort: e.target.value })}
-              className="h-9 rounded-xl border border-stone-300 bg-white px-3 text-sm font-medium text-slate-800 focus:border-brand-500 focus:outline-none"
+              selectClassName="h-9 text-xs font-medium"
             >
               <option value="newest">Newest Arrivals</option>
               <option value="price_asc">Price: Low to High</option>
               <option value="price_desc">Price: High to Low</option>
               <option value="rating_desc">Highest Rated</option>
-            </select>
+            </Select>
           </div>
         </div>
       </div>
 
-      <div className="mt-8 grid grid-cols-1 gap-8 lg:grid-cols-12">
+      {/* Active Filter Chips */}
+      {activeChips.length > 0 && (
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          {activeChips.map((chip) => (
+            <button
+              key={chip.key}
+              type="button"
+              onClick={chip.onClear}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-brand-200 bg-brand-50 px-3 py-1 text-xs font-semibold text-brand-700 hover:bg-brand-100"
+            >
+              <span>{chip.label}</span>
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={clearAllFilters}
+            className="cursor-pointer px-2 py-1 text-xs font-semibold text-slate-500 hover:text-slate-900"
+          >
+            Clear all
+          </button>
+        </div>
+      )}
+
+      <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-12 lg:gap-8">
         {/* Sidebar Filters */}
         <aside
-          className={`space-y-6 lg:col-span-3 ${mobileFiltersOpen ? 'block' : 'hidden lg:block'}`}
+          className={`space-y-5 lg:col-span-3 ${mobileFiltersOpen ? 'block' : 'hidden lg:block'}`}
         >
-          <div className="rounded-2xl border border-stone-200 bg-white p-5 space-y-6">
+          <div className="space-y-5 rounded-2xl border border-stone-200 bg-white p-5">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-bold text-slate-900">Filter Products</h2>
               {hasActiveFilters && (
@@ -176,32 +232,27 @@ export default function CatalogPage() {
             </div>
 
             {/* Search */}
-            <div>
-              <label htmlFor="filter-search" className="block text-xs font-semibold text-slate-700">
-                Keyword or SKU
-              </label>
-              <div className="relative mt-1.5">
-                <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  id="filter-search"
-                  type="text"
-                  value={searchInput}
-                  onChange={(e) => setSearchInput(e.target.value)}
-                  placeholder="Search catalog..."
-                  className="h-10 w-full rounded-xl border border-stone-300 pr-8 pl-9 text-sm focus:border-brand-500 focus:outline-none"
-                />
-                {searchInput && (
+            <Input
+              id="filter-search"
+              label="Keyword or SKU"
+              type="text"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="Search catalog..."
+              leftIcon={<Search className="h-4 w-4" />}
+              rightElement={
+                searchInput ? (
                   <button
                     type="button"
                     onClick={() => setSearchInput('')}
                     aria-label="Clear search"
-                    className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer text-slate-400 hover:text-slate-600"
+                    className="cursor-pointer rounded p-0.5 text-slate-400 hover:text-slate-600"
                   >
                     <X className="h-4 w-4" />
                   </button>
-                )}
-              </div>
-            </div>
+                ) : null
+              }
+            />
 
             {/* Categories */}
             <div>
@@ -210,7 +261,7 @@ export default function CatalogPage() {
                 <button
                   type="button"
                   onClick={() => updateParam({ category: '' })}
-                  className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-sm ${
+                  className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors ${
                     !category
                       ? 'bg-brand-50 font-semibold text-brand-700'
                       : 'text-slate-600 hover:bg-stone-100'
@@ -223,14 +274,14 @@ export default function CatalogPage() {
                     key={cat.id}
                     type="button"
                     onClick={() => updateParam({ category: cat.slug })}
-                    className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-sm ${
+                    className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors ${
                       category === cat.slug
                         ? 'bg-brand-50 font-semibold text-brand-700'
                         : 'text-slate-600 hover:bg-stone-100'
                     }`}
                   >
                     <span className="truncate">{cat.name}</span>
-                    <span className="text-xs text-slate-400">{cat.productCount}</span>
+                    <span className="text-xs tabular-nums text-slate-400">{cat.productCount}</span>
                   </button>
                 ))}
               </div>
@@ -239,42 +290,37 @@ export default function CatalogPage() {
             {/* Price Range */}
             <div>
               <p className="text-xs font-semibold text-slate-700">Price Range (USD)</p>
-              <div className="mt-2 grid grid-cols-2 gap-2">
-                <input
+              <div className="mt-1.5 grid grid-cols-2 gap-2">
+                <Input
                   type="number"
                   min={0}
                   placeholder="Min $"
+                  aria-label="Minimum price"
                   value={minPrice}
                   onChange={(e) => updateParam({ minPrice: e.target.value })}
-                  className="h-9 w-full rounded-xl border border-stone-300 px-3 text-sm focus:border-brand-500 focus:outline-none"
                 />
-                <input
+                <Input
                   type="number"
                   min={0}
                   placeholder="Max $"
+                  aria-label="Maximum price"
                   value={maxPrice}
                   onChange={(e) => updateParam({ maxPrice: e.target.value })}
-                  className="h-9 w-full rounded-xl border border-stone-300 px-3 text-sm focus:border-brand-500 focus:outline-none"
                 />
               </div>
             </div>
 
             {/* Minimum Rating */}
-            <div>
-              <label htmlFor="filter-rating" className="block text-xs font-semibold text-slate-700">
-                Minimum Rating
-              </label>
-              <select
-                id="filter-rating"
-                value={minRating}
-                onChange={(e) => updateParam({ minRating: e.target.value })}
-                className="mt-1.5 h-9 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-brand-500 focus:outline-none"
-              >
-                <option value="">Any rating</option>
-                <option value="4">4+ stars</option>
-                <option value="4.5">4.5+ stars</option>
-              </select>
-            </div>
+            <Select
+              id="filter-rating"
+              label="Minimum Rating"
+              value={minRating}
+              onChange={(e) => updateParam({ minRating: e.target.value })}
+            >
+              <option value="">Any rating</option>
+              <option value="4">4+ stars</option>
+              <option value="4.5">4.5+ stars</option>
+            </Select>
 
             {/* Toggles */}
             <div className="space-y-2.5 border-t border-stone-100 pt-4">
@@ -305,7 +351,7 @@ export default function CatalogPage() {
           {error ? (
             <ErrorState message={error} onRetry={fetchCatalog} />
           ) : loading ? (
-            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 xl:grid-cols-3">
+            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3">
               {Array.from({ length: 6 }, (_, i) => (
                 <ProductSkeleton key={i} />
               ))}
@@ -322,43 +368,19 @@ export default function CatalogPage() {
             />
           ) : (
             <>
-              <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 xl:grid-cols-3">
+              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3">
                 {products.map((product) => (
                   <ProductCard key={product.id} product={product} />
                 ))}
               </div>
 
-              {/* Pagination */}
-              {meta.totalPages > 1 && (
-                <nav
-                  aria-label="Catalog pagination"
-                  className="mt-10 flex items-center justify-between border-t border-stone-200 pt-6"
-                >
-                  <p className="text-xs font-medium text-slate-500">
-                    Page {meta.page} of {meta.totalPages}
-                  </p>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={meta.page <= 1}
-                      onClick={() => updateParam({ page: meta.page - 1 }, false)}
-                    >
-                      <ChevronLeft className="h-4 w-4" />
-                      Previous
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={meta.page >= meta.totalPages}
-                      onClick={() => updateParam({ page: meta.page + 1 }, false)}
-                    >
-                      Next
-                      <ChevronRight className="h-4 w-4" />
-                    </Button>
-                  </div>
-                </nav>
-              )}
+              <Pagination
+                page={meta.page}
+                totalPages={meta.totalPages}
+                total={meta.total}
+                itemLabel="products"
+                onPageChange={(nextPage) => updateParam({ page: nextPage }, false)}
+              />
             </>
           )}
         </div>

@@ -29,3 +29,22 @@ export function extractApiError(error, fallback = 'Something went wrong. Please 
   }
   return data?.message || error?.message || fallback;
 }
+
+export function getPaymentStatusMeta(payment) {
+  const status = payment?.paymentStatus || 'pending';
+  const method = payment?.paymentMethod;
+
+  switch (status) {
+    case 'simulated_paid':
+      return { label: 'Paid (Simulated)', variant: 'success' };
+    case 'refunded':
+      return { label: 'Refunded', variant: 'neutral' };
+    case 'failed':
+      return { label: 'Cancelled / Void', variant: 'danger' };
+    default:
+      return {
+        label: method === 'cash_on_delivery' ? 'Pay on Delivery (COD)' : 'Pending',
+        variant: 'warning',
+      };
+  }
+}

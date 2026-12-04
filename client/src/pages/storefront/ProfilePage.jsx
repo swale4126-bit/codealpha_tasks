@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Lock, MapPin, Plus, Star, Trash2, User } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
+import { MapPin, Plus, Star, Trash2 } from 'lucide-react';
 import useAuth from '../../hooks/useAuth.js';
 import useToast from '../../hooks/useToast.js';
 import { updatePasswordRequest, updateProfileRequest } from '../../services/authService.js';
@@ -10,8 +11,12 @@ import {
   setDefaultAddress,
 } from '../../services/addressService.js';
 import { extractApiError } from '../../utils/formatters.js';
+import AccountNav from '../../components/common/AccountNav.jsx';
 import Badge from '../../components/common/Badge.jsx';
+import Breadcrumbs from '../../components/common/Breadcrumbs.jsx';
 import Button from '../../components/common/Button.jsx';
+import ConfirmDialog from '../../components/common/ConfirmDialog.jsx';
+import { Input } from '../../components/common/FormField.jsx';
 import { EmptyState, LoadingSpinner } from '../../components/common/StateBlocks.jsx';
 
 const EMPTY_ADDRESS = {
@@ -30,8 +35,11 @@ const EMPTY_ADDRESS = {
 export default function ProfilePage() {
   const { user, setUser } = useAuth();
   const toast = useToast();
+  const [searchParams] = useSearchParams();
 
-  const [activeTab, setActiveTab] = useState('profile');
+  const tabParam = searchParams.get('tab');
+  const activeTab =
+    tabParam === 'addresses' || tabParam === 'security' ? tabParam : 'profile';
 
   // Profile form state
   const [profileForm, setProfileForm] = useState({
@@ -46,6 +54,7 @@ export default function ProfilePage() {
     newPassword: '',
     confirmPassword: '',
   });
+  const [pwdError, setPwdError] = useState('');
   const [savingPwd, setSavingPwd] = useState(false);
 
   // Address book state
@@ -58,6 +67,8 @@ export default function ProfilePage() {
     phone: user?.phone || '',
   });
   const [savingAddress, setSavingAddress] = useState(false);
+  const [addressToDelete, setAddressToDelete] = useState(null);
+  const [deletingAddress, setDeletingAddress] = useState(false);
 
   const loadAddresses = useCallback(async () => {
     setLoadingAddresses(true);
@@ -94,9 +105,10 @@ export default function ProfilePage() {
   const handlePasswordSave = async (e) => {
     e.preventDefault();
     if (pwdForm.newPassword !== pwdForm.confirmPassword) {
-      toast.error('New passwords do not match.');
+      setPwdError('New passwords do not match.');
       return;
     }
+    setPwdError('');
     setSavingPwd(true);
     try {
       await updatePasswordRequest({
@@ -142,102 +154,73 @@ export default function ProfilePage() {
     }
   };
 
-  const handleDeleteAddress = async (id) => {
+  const handleDeleteAddressConfirm = async () => {
+    if (!addressToDelete) return;
+    setDeletingAddress(true);
     try {
-      await deleteAddress(id);
+      await deleteAddress(addressToDelete.id);
       toast.info('Shipping address removed.');
+      setAddressToDelete(null);
       await loadAddresses();
     } catch (err) {
       toast.error(extractApiError(err));
+    } finally {
+      setDeletingAddress(false);
     }
   };
 
-  const tabs = [
-    { id: 'profile', label: 'Profile Details', icon: User },
-    { id: 'addresses', label: 'Shipping Addresses', icon: MapPin },
-    { id: 'security', label: 'Security', icon: Lock },
-  ];
-
   return (
-    <div className="mx-auto max-w-5xl px-4 py-10 sm:px-6 lg:px-8">
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-stone-200 pb-6">
-        <div>
-          <h1 className="font-display text-3xl font-extrabold text-slate-900">Account Settings</h1>
-          <p className="mt-1 text-sm text-slate-500">
-            Signed in as <span className="font-medium text-slate-800">{user?.email}</span>
-          </p>
-        </div>
-        <Badge variant={user?.role === 'admin' ? 'brand' : 'neutral'}>
-          {user?.role === 'admin' ? 'Administrator' : 'Customer Account'}
-        </Badge>
-      </div>
+    <div className="mx-auto max-w-5xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+      <Breadcrumbs items={[{ label: 'Home', to: '/' }, { label: 'Account' }]} />
 
-      {/* Tab Bar */}
-      <div className="mt-6 flex flex-wrap gap-2">
-        {tabs.map((tab) => {
-          const Icon = tab.icon;
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex cursor-pointer items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-colors ${
-                isActive
-                  ? 'bg-brand-500 text-white shadow-xs'
-                  : 'border border-stone-200 bg-white text-slate-700 hover:bg-stone-50'
-              }`}
-            >
-              <Icon className="h-4 w-4" />
-              {tab.label}
-            </button>
-          );
-        })}
+      <div className="mt-4 border-b border-stone-200 pb-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="font-display text-2xl font-extrabold text-slate-900 sm:text-3xl">
+              Account Settings
+            </h1>
+            <p className="mt-1 text-sm text-slate-500">
+              Signed in as <span className="font-medium text-slate-800">{user?.email}</span>
+            </p>
+          </div>
+          <Badge variant={user?.role === 'admin' ? 'brand' : 'neutral'}>
+            {user?.role === 'admin' ? 'Administrator' : 'Customer Account'}
+          </Badge>
+        </div>
+
+        <AccountNav />
       </div>
 
       {/* Tab Panels */}
-      <div className="mt-8">
+      <div className="mt-6">
         {activeTab === 'profile' && (
           <form
             onSubmit={handleProfileSave}
-            className="max-w-xl space-y-5 rounded-2xl border border-stone-200 bg-white p-6"
+            className="max-w-xl space-y-4 rounded-2xl border border-stone-200 bg-white p-5 sm:p-6"
           >
             <h2 className="text-lg font-bold text-slate-900">Personal Information</h2>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">Email Address</label>
-              <input
-                type="email"
-                value={user?.email || ''}
-                disabled
-                className="mt-1.5 h-11 w-full rounded-xl border border-stone-200 bg-stone-100 px-3.5 text-sm text-slate-500"
-              />
-            </div>
-            <div>
-              <label htmlFor="prof-name" className="block text-xs font-semibold text-slate-700">
-                Full Name
-              </label>
-              <input
-                id="prof-name"
-                type="text"
-                required
-                minLength={2}
-                value={profileForm.fullName}
-                onChange={(e) => setProfileForm((p) => ({ ...p, fullName: e.target.value }))}
-                className="mt-1.5 h-11 w-full rounded-xl border border-stone-300 px-3.5 text-sm focus:border-brand-500 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label htmlFor="prof-phone" className="block text-xs font-semibold text-slate-700">
-                Phone Number
-              </label>
-              <input
-                id="prof-phone"
-                type="tel"
-                value={profileForm.phone}
-                onChange={(e) => setProfileForm((p) => ({ ...p, phone: e.target.value }))}
-                className="mt-1.5 h-11 w-full rounded-xl border border-stone-300 px-3.5 text-sm focus:border-brand-500 focus:outline-none"
-              />
-            </div>
+            <Input
+              label="Email Address"
+              type="email"
+              value={user?.email || ''}
+              disabled
+            />
+            <Input
+              id="prof-name"
+              label="Full Name"
+              type="text"
+              required
+              minLength={2}
+              value={profileForm.fullName}
+              onChange={(e) => setProfileForm((p) => ({ ...p, fullName: e.target.value }))}
+            />
+            <Input
+              id="prof-phone"
+              label="Phone Number"
+              type="tel"
+              value={profileForm.phone}
+              onChange={(e) => setProfileForm((p) => ({ ...p, phone: e.target.value }))}
+            />
             <Button type="submit" loading={savingProfile}>
               Save Profile Changes
             </Button>
@@ -245,11 +228,11 @@ export default function ProfilePage() {
         )}
 
         {activeTab === 'addresses' && (
-          <div className="space-y-6">
-            <div className="flex items-center justify-between">
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-lg font-bold text-slate-900">Saved Shipping Addresses</h2>
               <Button size="sm" onClick={() => setShowAddForm((v) => !v)}>
-                <Plus className="h-4 w-4" />
+                <Plus className="h-4 w-4" aria-hidden="true" />
                 {showAddForm ? 'Close Form' : 'Add Address'}
               </Button>
             </div>
@@ -257,116 +240,71 @@ export default function ProfilePage() {
             {showAddForm && (
               <form
                 onSubmit={handleCreateAddress}
-                className="rounded-2xl border border-stone-200 bg-white p-6 space-y-4"
+                className="space-y-4 rounded-2xl border border-stone-200 bg-white p-5 sm:p-6"
               >
                 <h3 className="text-base font-bold text-slate-900">New Shipping Address</h3>
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">Label</label>
-                    <input
-                      type="text"
-                      value={addressForm.label}
-                      onChange={(e) => setAddressForm((p) => ({ ...p, label: e.target.value }))}
-                      placeholder="Home, Office..."
-                      className="mt-1 h-10 w-full rounded-xl border border-stone-300 px-3 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">
-                      Recipient Name
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={addressForm.recipientName}
-                      onChange={(e) =>
-                        setAddressForm((p) => ({ ...p, recipientName: e.target.value }))
-                      }
-                      className="mt-1 h-10 w-full rounded-xl border border-stone-300 px-3 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">Phone</label>
-                    <input
-                      type="tel"
-                      required
-                      value={addressForm.phone}
-                      onChange={(e) => setAddressForm((p) => ({ ...p, phone: e.target.value }))}
-                      className="mt-1 h-10 w-full rounded-xl border border-stone-300 px-3 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">Country</label>
-                    <input
-                      type="text"
-                      required
-                      value={addressForm.country}
-                      onChange={(e) => setAddressForm((p) => ({ ...p, country: e.target.value }))}
-                      className="mt-1 h-10 w-full rounded-xl border border-stone-300 px-3 text-sm"
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="block text-xs font-semibold text-slate-700">
-                      Street Address Line 1
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={addressForm.streetLine1}
-                      onChange={(e) =>
-                        setAddressForm((p) => ({ ...p, streetLine1: e.target.value }))
-                      }
-                      className="mt-1 h-10 w-full rounded-xl border border-stone-300 px-3 text-sm"
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="block text-xs font-semibold text-slate-700">
-                      Apt / Suite (optional)
-                    </label>
-                    <input
-                      type="text"
-                      value={addressForm.streetLine2}
-                      onChange={(e) =>
-                        setAddressForm((p) => ({ ...p, streetLine2: e.target.value }))
-                      }
-                      className="mt-1 h-10 w-full rounded-xl border border-stone-300 px-3 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">City</label>
-                    <input
-                      type="text"
-                      required
-                      value={addressForm.city}
-                      onChange={(e) => setAddressForm((p) => ({ ...p, city: e.target.value }))}
-                      className="mt-1 h-10 w-full rounded-xl border border-stone-300 px-3 text-sm"
-                    />
-                  </div>
+                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                  <Input
+                    label="Label"
+                    value={addressForm.label}
+                    onChange={(e) => setAddressForm((p) => ({ ...p, label: e.target.value }))}
+                    placeholder="Home, Office..."
+                  />
+                  <Input
+                    label="Recipient Name"
+                    required
+                    value={addressForm.recipientName}
+                    onChange={(e) =>
+                      setAddressForm((p) => ({ ...p, recipientName: e.target.value }))
+                    }
+                  />
+                  <Input
+                    label="Phone"
+                    type="tel"
+                    required
+                    value={addressForm.phone}
+                    onChange={(e) => setAddressForm((p) => ({ ...p, phone: e.target.value }))}
+                  />
+                  <Input
+                    label="Country"
+                    required
+                    value={addressForm.country}
+                    onChange={(e) => setAddressForm((p) => ({ ...p, country: e.target.value }))}
+                  />
+                  <Input
+                    label="Street Address Line 1"
+                    required
+                    className="sm:col-span-2"
+                    value={addressForm.streetLine1}
+                    onChange={(e) => setAddressForm((p) => ({ ...p, streetLine1: e.target.value }))}
+                  />
+                  <Input
+                    label="Apt / Suite (optional)"
+                    className="sm:col-span-2"
+                    value={addressForm.streetLine2}
+                    onChange={(e) => setAddressForm((p) => ({ ...p, streetLine2: e.target.value }))}
+                  />
+                  <Input
+                    label="City"
+                    required
+                    value={addressForm.city}
+                    onChange={(e) => setAddressForm((p) => ({ ...p, city: e.target.value }))}
+                  />
                   <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700">State</label>
-                      <input
-                        type="text"
-                        required
-                        value={addressForm.state}
-                        onChange={(e) => setAddressForm((p) => ({ ...p, state: e.target.value }))}
-                        className="mt-1 h-10 w-full rounded-xl border border-stone-300 px-3 text-sm"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700">
-                        Postal Code
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={addressForm.postalCode}
-                        onChange={(e) =>
-                          setAddressForm((p) => ({ ...p, postalCode: e.target.value }))
-                        }
-                        className="mt-1 h-10 w-full rounded-xl border border-stone-300 px-3 text-sm"
-                      />
-                    </div>
+                    <Input
+                      label="State"
+                      required
+                      value={addressForm.state}
+                      onChange={(e) => setAddressForm((p) => ({ ...p, state: e.target.value }))}
+                    />
+                    <Input
+                      label="Postal Code"
+                      required
+                      value={addressForm.postalCode}
+                      onChange={(e) =>
+                        setAddressForm((p) => ({ ...p, postalCode: e.target.value }))
+                      }
+                    />
                   </div>
                 </div>
                 <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-700">
@@ -376,7 +314,7 @@ export default function ProfilePage() {
                     onChange={(e) =>
                       setAddressForm((p) => ({ ...p, isDefault: e.target.checked }))
                     }
-                    className="h-4 w-4 rounded border-stone-300 text-brand-600"
+                    className="h-4 w-4 rounded border-stone-300 text-brand-600 focus:ring-brand-500"
                   />
                   Set as default shipping address
                 </label>
@@ -397,7 +335,7 @@ export default function ProfilePage() {
               <EmptyState
                 icon={MapPin}
                 title="No saved shipping addresses"
-                description="Add a shipping address now to breeze through checkout."
+                description="Add a shipping address now for faster checkout."
               />
             ) : (
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -415,9 +353,9 @@ export default function ProfilePage() {
                       </div>
                       <button
                         type="button"
-                        onClick={() => handleDeleteAddress(addr.id)}
-                        aria-label="Delete address"
-                        className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                        onClick={() => setAddressToDelete(addr)}
+                        aria-label={`Delete ${addr.label} address`}
+                        className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>
@@ -440,7 +378,7 @@ export default function ProfilePage() {
                         onClick={() => handleSetDefault(addr.id)}
                         className="mt-4"
                       >
-                        <Star className="h-3.5 w-3.5" />
+                        <Star className="h-3.5 w-3.5" aria-hidden="true" />
                         Set as Default
                       </Button>
                     )}
@@ -454,50 +392,64 @@ export default function ProfilePage() {
         {activeTab === 'security' && (
           <form
             onSubmit={handlePasswordSave}
-            className="max-w-xl space-y-5 rounded-2xl border border-stone-200 bg-white p-6"
+            className="max-w-xl space-y-4 rounded-2xl border border-stone-200 bg-white p-5 sm:p-6"
           >
             <h2 className="text-lg font-bold text-slate-900">Change Password</h2>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">Current Password</label>
-              <input
-                type="password"
-                required
-                value={pwdForm.currentPassword}
-                onChange={(e) => setPwdForm((p) => ({ ...p, currentPassword: e.target.value }))}
-                className="mt-1.5 h-11 w-full rounded-xl border border-stone-300 px-3.5 text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">New Password</label>
-              <input
-                type="password"
-                required
-                minLength={8}
-                value={pwdForm.newPassword}
-                onChange={(e) => setPwdForm((p) => ({ ...p, newPassword: e.target.value }))}
-                placeholder="Min 8 chars, uppercase, lowercase & number"
-                className="mt-1.5 h-11 w-full rounded-xl border border-stone-300 px-3.5 text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                Confirm New Password
-              </label>
-              <input
-                type="password"
-                required
-                minLength={8}
-                value={pwdForm.confirmPassword}
-                onChange={(e) => setPwdForm((p) => ({ ...p, confirmPassword: e.target.value }))}
-                className="mt-1.5 h-11 w-full rounded-xl border border-stone-300 px-3.5 text-sm"
-              />
-            </div>
+            <Input
+              label="Current Password"
+              type="password"
+              required
+              autoComplete="current-password"
+              value={pwdForm.currentPassword}
+              onChange={(e) => setPwdForm((p) => ({ ...p, currentPassword: e.target.value }))}
+            />
+            <Input
+              label="New Password"
+              type="password"
+              required
+              minLength={8}
+              autoComplete="new-password"
+              value={pwdForm.newPassword}
+              onChange={(e) => {
+                setPwdForm((p) => ({ ...p, newPassword: e.target.value }));
+                if (pwdError) setPwdError('');
+              }}
+              placeholder="Min 8 chars, uppercase, lowercase & number"
+              hint="Include uppercase, lowercase, and a number."
+            />
+            <Input
+              label="Confirm New Password"
+              type="password"
+              required
+              minLength={8}
+              autoComplete="new-password"
+              value={pwdForm.confirmPassword}
+              error={pwdError}
+              onChange={(e) => {
+                setPwdForm((p) => ({ ...p, confirmPassword: e.target.value }));
+                if (pwdError) setPwdError('');
+              }}
+            />
             <Button type="submit" loading={savingPwd}>
               Update Password
             </Button>
           </form>
         )}
       </div>
+
+      <ConfirmDialog
+        open={Boolean(addressToDelete)}
+        title="Delete Shipping Address?"
+        description={
+          addressToDelete
+            ? `Remove "${addressToDelete.label}" (${addressToDelete.streetLine1}) from your saved addresses? Existing past orders keep their address snapshot.`
+            : ''
+        }
+        confirmLabel="Remove Address"
+        loading={deletingAddress}
+        onConfirm={handleDeleteAddressConfirm}
+        onCancel={() => setAddressToDelete(null)}
+      />
     </div>
   );
 }

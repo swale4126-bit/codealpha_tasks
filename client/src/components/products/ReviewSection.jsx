@@ -10,6 +10,8 @@ import {
 } from '../../services/reviewService.js';
 import { extractApiError, formatDate } from '../../utils/formatters.js';
 import Button from '../common/Button.jsx';
+import ConfirmDialog from '../common/ConfirmDialog.jsx';
+import { Input, Textarea } from '../common/FormField.jsx';
 import StarRating from '../common/StarRating.jsx';
 import { EmptyState, LoadingSpinner } from '../common/StateBlocks.jsx';
 
@@ -28,7 +30,11 @@ export default function ReviewSection({ productId, onReviewChanged }) {
   const [rating, setRating] = useState(5);
   const [title, setTitle] = useState('');
   const [comment, setComment] = useState('');
+  const [commentError, setCommentError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  const [reviewToDelete, setReviewToDelete] = useState(null);
+  const [deleting, setDeleting] = useState(false);
 
   const loadReviews = useCallback(async () => {
     setLoading(true);
@@ -52,9 +58,10 @@ export default function ReviewSection({ productId, onReviewChanged }) {
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (comment.trim().length < 5) {
-      toast.error('Please write at least 5 characters in your review.');
+      setCommentError('Please write at least 5 characters in your review.');
       return;
     }
+    setCommentError('');
 
     setSubmitting(true);
     try {
@@ -72,44 +79,49 @@ export default function ReviewSection({ productId, onReviewChanged }) {
     }
   };
 
-  const handleDelete = async (reviewId) => {
+  const handleDeleteConfirm = async () => {
+    if (!reviewToDelete) return;
+    setDeleting(true);
     try {
-      await deleteProductReview(reviewId);
+      await deleteProductReview(reviewToDelete.id);
       toast.info('Review deleted.');
+      setReviewToDelete(null);
       await loadReviews();
       onReviewChanged?.();
     } catch (err) {
       toast.error(extractApiError(err, 'Could not delete review'));
+    } finally {
+      setDeleting(false);
     }
   };
 
   return (
-    <section className="mt-16 border-t border-stone-200 pt-12">
+    <section className="mt-10 border-t border-stone-200 pt-8">
       <h2 className="font-display text-2xl font-bold text-slate-900">Customer Reviews</h2>
 
-      <div className="mt-8 grid grid-cols-1 gap-10 lg:grid-cols-12">
+      <div className="mt-6 grid grid-cols-1 gap-8 lg:grid-cols-12">
         {/* Rating Summary & Composer */}
-        <div className="space-y-6 lg:col-span-5">
-          <div className="rounded-2xl border border-stone-200 bg-white p-6">
+        <div className="space-y-5 lg:col-span-5">
+          <div className="rounded-2xl border border-stone-200 bg-white p-5">
             <div className="flex items-center gap-4">
-              <div className="font-display text-4xl font-extrabold text-slate-900">
+              <div className="font-display text-4xl font-extrabold tabular-nums text-slate-900">
                 {summary.totalReviews > 0 ? summary.averageRating.toFixed(1) : '0.0'}
               </div>
               <div>
                 <StarRating rating={summary.averageRating} size="md" />
-                <p className="mt-1 text-xs text-slate-500">
+                <p className="mt-1 text-xs tabular-nums text-slate-500">
                   Based on {summary.totalReviews}{' '}
                   {summary.totalReviews === 1 ? 'review' : 'reviews'}
                 </p>
               </div>
             </div>
 
-            <div className="mt-5 space-y-2">
+            <div className="mt-4 space-y-2">
               {[5, 4, 3, 2, 1].map((star) => {
                 const count = summary.distribution?.[star] || 0;
                 const pct = summary.totalReviews > 0 ? Math.round((count / summary.totalReviews) * 100) : 0;
                 return (
-                  <div key={star} className="flex items-center gap-3 text-xs">
+                  <div key={star} className="flex items-center gap-3 text-xs tabular-nums">
                     <span className="w-10 font-medium text-slate-600">{star} star</span>
                     <div className="h-2 flex-1 overflow-hidden rounded-full bg-stone-100">
                       <div
@@ -125,7 +137,7 @@ export default function ReviewSection({ productId, onReviewChanged }) {
           </div>
 
           {/* Review Form */}
-          <div className="rounded-2xl border border-stone-200 bg-white p-6">
+          <div className="rounded-2xl border border-stone-200 bg-white p-5">
             <h3 className="text-base font-bold text-slate-900">Write a Review</h3>
             {!isAuthenticated ? (
               <p className="mt-2 text-sm text-slate-600">
@@ -141,42 +153,39 @@ export default function ReviewSection({ productId, onReviewChanged }) {
                 like to post a new one.
               </p>
             ) : (
-              <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+              <form onSubmit={handleSubmit} className="mt-4 space-y-3.5">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700">Your Rating</label>
                   <div className="mt-1.5">
                     <StarRating rating={rating} size="lg" interactive onChange={setRating} />
                   </div>
                 </div>
-                <div>
-                  <label htmlFor="review-title" className="block text-xs font-semibold text-slate-700">
-                    Headline (optional)
-                  </label>
-                  <input
-                    id="review-title"
-                    type="text"
-                    maxLength={150}
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    placeholder="Summarize your impression"
-                    className="mt-1 h-10 w-full rounded-xl border border-stone-300 px-3.5 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="review-comment" className="block text-xs font-semibold text-slate-700">
-                    Review Details
-                  </label>
-                  <textarea
-                    id="review-comment"
-                    rows={4}
-                    required
-                    minLength={5}
-                    value={comment}
-                    onChange={(e) => setComment(e.target.value)}
-                    placeholder="What stood out about the quality, performance, or value?"
-                    className="mt-1 w-full rounded-xl border border-stone-300 p-3.5 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
-                  />
-                </div>
+
+                <Input
+                  id="review-title"
+                  label="Headline (optional)"
+                  type="text"
+                  maxLength={150}
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="Summarize your impression"
+                />
+
+                <Textarea
+                  id="review-comment"
+                  label="Review Details"
+                  required
+                  rows={4}
+                  minLength={5}
+                  value={comment}
+                  error={commentError}
+                  onChange={(e) => {
+                    setComment(e.target.value);
+                    if (commentError) setCommentError('');
+                  }}
+                  placeholder="What stood out about the quality, performance, or value?"
+                />
+
                 <Button type="submit" loading={submitting} className="w-full">
                   Submit Review
                 </Button>
@@ -221,19 +230,19 @@ export default function ReviewSection({ productId, onReviewChanged }) {
                       {canDelete && (
                         <button
                           type="button"
-                          onClick={() => handleDelete(review.id)}
+                          onClick={() => setReviewToDelete(review)}
                           title="Delete review"
                           aria-label="Delete review"
-                          className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                          className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>
                       )}
                     </div>
                     {review.title && (
-                      <h4 className="mt-3 text-sm font-bold text-slate-900">{review.title}</h4>
+                      <h4 className="mt-2.5 text-sm font-bold text-slate-900">{review.title}</h4>
                     )}
-                    <p className="mt-1.5 text-sm leading-relaxed text-slate-600">{review.comment}</p>
+                    <p className="mt-1 text-sm leading-relaxed text-slate-600">{review.comment}</p>
                   </article>
                 );
               })}
@@ -241,6 +250,16 @@ export default function ReviewSection({ productId, onReviewChanged }) {
           )}
         </div>
       </div>
+
+      <ConfirmDialog
+        open={Boolean(reviewToDelete)}
+        title="Delete Review?"
+        description="This review will be permanently removed from the product page."
+        confirmLabel="Delete Review"
+        loading={deleting}
+        onConfirm={handleDeleteConfirm}
+        onCancel={() => setReviewToDelete(null)}
+      />
     </section>
   );
 }
