@@ -6,7 +6,9 @@ import useSettings from '../../hooks/useSettings.js';
 import {
   extractApiError,
   formatDate,
+  getFulfillmentStatusMeta,
   getPaymentStatusMeta,
+  getReturnStatusMeta,
 } from '../../utils/formatters.js';
 import AccountNav from '../../components/common/AccountNav.jsx';
 import Badge from '../../components/common/Badge.jsx';
@@ -141,6 +143,11 @@ export default function OrdersPage() {
               {orders.map((order) => {
                 const variant = STATUS_VARIANTS[order.status] || 'neutral';
                 const paymentMeta = getPaymentStatusMeta(order.payment);
+                const fulfillmentMeta = getFulfillmentStatusMeta(order.fulfillmentStatus);
+                const returnMeta =
+                  order.returnStatus && order.returnStatus !== 'none'
+                    ? getReturnStatusMeta(order.returnStatus)
+                    : null;
                 return (
                   <article
                     key={order.id}
@@ -153,6 +160,7 @@ export default function OrdersPage() {
                         </span>
                         <p className="mt-0.5 text-xs text-slate-400">
                           Placed on {formatDate(order.createdAt)}
+                          {order.couponCode ? ` • Promo ${order.couponCode}` : ''}
                         </p>
                       </div>
 
@@ -160,7 +168,15 @@ export default function OrdersPage() {
                         <Badge variant={variant} className="uppercase tracking-wider">
                           {order.status}
                         </Badge>
+                        {order.fulfillmentStatus &&
+                          order.fulfillmentStatus !== 'unfulfilled' &&
+                          order.status !== 'cancelled' && (
+                            <Badge variant={fulfillmentMeta.variant}>{fulfillmentMeta.label}</Badge>
+                          )}
                         <Badge variant={paymentMeta.variant}>{paymentMeta.label}</Badge>
+                        {returnMeta && (
+                          <Badge variant={returnMeta.variant}>{returnMeta.label}</Badge>
+                        )}
                       </div>
                     </div>
 

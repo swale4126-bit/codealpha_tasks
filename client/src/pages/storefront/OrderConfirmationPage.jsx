@@ -9,6 +9,7 @@ import Breadcrumbs from '../../components/common/Breadcrumbs.jsx';
 import Button from '../../components/common/Button.jsx';
 import SafeImage from '../../components/common/SafeImage.jsx';
 import { ErrorState, LoadingSpinner } from '../../components/common/StateBlocks.jsx';
+import { getFulfillmentStatusMeta } from '../../utils/formatters.js';
 
 export default function OrderConfirmationPage() {
   const { id } = useParams();
@@ -41,6 +42,7 @@ export default function OrderConfirmationPage() {
   }
 
   const paymentMeta = getPaymentStatusMeta(order.payment);
+  const fulfillmentMeta = getFulfillmentStatusMeta(order.fulfillmentStatus);
 
   return (
     <div className="mx-auto max-w-3xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
@@ -76,10 +78,13 @@ export default function OrderConfirmationPage() {
             <p className="text-sm font-semibold text-slate-900">{formatDate(order.createdAt)}</p>
           </div>
           <div>
-            <p className="text-xs text-slate-500">Fulfillment Status</p>
-            <Badge variant="brand" className="mt-0.5 uppercase tracking-wider">
-              {order.status}
-            </Badge>
+            <p className="text-xs text-slate-500">Order / Fulfillment</p>
+            <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+              <Badge variant="brand" className="uppercase tracking-wider">
+                {order.status}
+              </Badge>
+              <Badge variant={fulfillmentMeta.variant}>{fulfillmentMeta.label}</Badge>
+            </div>
           </div>
           <div>
             <p className="text-xs text-slate-500">Payment Status</p>
@@ -146,6 +151,14 @@ export default function OrderConfirmationPage() {
               {formatMoney(order.subtotal)}
             </span>
           </div>
+          {Number(order.discountAmount || 0) > 0 && (
+            <div className="flex justify-between text-emerald-700">
+              <span>Promo ({order.couponCode || 'DISCOUNT'})</span>
+              <span className="font-semibold tabular-nums">
+                -{formatMoney(order.discountAmount)}
+              </span>
+            </div>
+          )}
           <div className="flex justify-between">
             <span>Shipping Fee</span>
             <span className="font-semibold tabular-nums">

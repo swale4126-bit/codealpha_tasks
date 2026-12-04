@@ -1,8 +1,26 @@
 import { query, withTransaction } from '../config/db.js';
 import { DEFAULT_STORE_SETTINGS, getStoreSettings } from './settingsModel.js';
+import {
+  evaluateCouponForSubtotal,
+  findCouponByCodeModel,
+  findCouponByIdModel,
+} from './couponModel.js';
 
-export function calculateTotals(subtotal, settings = DEFAULT_STORE_SETTINGS) {
+export function calculateTotals(
+  subtotal,
+  settings = DEFAULT_STORE_SETTINGS,
+  { discountAmount = 0, freeShippingOverride = false } = {}
+) {
   const cleanSubtotal = Number(Number(subtotal || 0).toFixed(2));
+  const cleanDiscount = Math.min(
+    Math.max(Number(Number(discountAmount || 0).toFixed(2)), 0),
+    cleanSubtotal
+  );
+  const discountedSubtotal = Math.max(
+    Number((cleanSubtotal - cleanDiscount).toFixed(2)),
+    0
+  );
+
   const freeThreshold = Number(
     settings.freeShippingThreshold ?? DEFAULT_STORE_SETTINGS.freeShippingThreshold
   );
@@ -13,20 +31,28 @@ export function calculateTotals(subtotal, settings = DEFAULT_STORE_SETTINGS) {
   const taxInclusive = Boolean(settings.taxInclusive);
 
   const qualifiesFreeShipping =
-    cleanSubtotal === 0 || (freeThreshold > 0 && cleanSubtotal >= freeThreshold);
+    cleanSubtotal === 0 ||
+    freeShippingOverride ||
+    (freeThreshold > 0 && discountedSubtotal >= freeThreshold);
   const shippingFee = qualifiesFreeShipping ? 0 : stdShippingFee;
 
   let taxAmount = 0;
   let totalAmount = 0;
   if (taxInclusive) {
-    taxAmount = Number((cleanSubtotal - cleanSubtotal / (1 + taxRate)).toFixed(2));
-    totalAmount = Number((cleanSubtotal + shippingFee).toFixed(2));
+    taxAmount = Number((discountedSubtotal - discountedSubtotal / (1 + taxRate)).toFixed(2));
+    totalAmount = Number((discountedSubtotal + shippingFee).toFixed(2));
   } else {
-    taxAmount = Number((cleanSubtotal * taxRate).toFixed(2));
-    totalAmount = Number((cleanSubtotal + shippingFee + taxAmount).toFixed(2));
+    taxAmount = Number((discountedSubtotal * taxRate).toFixed(2));
+    totalAmount = Number((discountedSubtotal + shippingFee + taxAmount).toFixed(2));
   }
 
-  return { subtotal: cleanSubtotal, shippingFee, taxAmount, totalAmount };
+  return {
+    subtotal: cleanSubtotal,
+    discountAmount: cleanDiscount,
+    shippingFee,
+    taxAmount,
+    totalAmount,
+  };
 }
 
 export async function getOrCreateCartId(userId, dbClient = null) {
@@ -48,43 +74,46 @@ export async function getOrCreateCartId(userId, dbClient = null) {
 
 export async function getCartByUserId(userId) {
   const cartId = await getOrCreateCartId(userId);
-  const res = await query(
-    `SELECT ci.id AS item_id,
-            ci.quantity,
-            ci.variant_id,
-            p.id AS product_id,
-            p.name,
-            p.slug,
-            COALESCE(pv.sku, p.sku) AS sku,
-            COALESCE(pv.price, p.price) AS price,
-            COALESCE(pv.compare_at_price, p.compare_at_price) AS compare_at_price,
-            CASE
-              WHEN ci.variant_id IS NOT NULL THEN COALESCE(pv.stock_quantity, 0)
-              ELSE p.stock_quantity
-            END AS stock_quantity,
-            p.status,
-            p.is_active,
-            p.deleted_at,
-            pv.title AS variant_title,
-            pv.option_values AS variant_options,
-            pv.is_active AS variant_is_active,
-            COALESCE(NULLIF(pv.image_url, ''), img.image_url) AS primary_image
-     FROM cart_items ci
-     JOIN products p ON p.id = ci.product_id
-     LEFT JOIN product_variants pv ON pv.id = ci.variant_id
-     LEFT JOIN LATERAL (
-       SELECT image_url
-       FROM product_images pi
-       WHERE pi.product_id = p.id
-       ORDER BY pi.is_primary DESC, pi.sort_order ASC, pi.id ASC
-       LIMIT 1
-     ) img ON TRUE
-     WHERE ci.cart_id = $1
-     ORDER BY ci.created_at ASC, ci.id ASC`,
-    [cartId]
-  );
+  const [cartRowRes, itemsRes] = await Promise.all([
+    query(`SELECT coupon_id FROM carts WHERE id = $1`, [cartId]),
+    query(
+      `SELECT ci.id AS item_id,
+              ci.quantity,
+              ci.variant_id,
+              p.id AS product_id,
+              p.name,
+              p.slug,
+              COALESCE(pv.sku, p.sku) AS sku,
+              COALESCE(pv.price, p.price) AS price,
+              COALESCE(pv.compare_at_price, p.compare_at_price) AS compare_at_price,
+              CASE
+                WHEN ci.variant_id IS NOT NULL THEN COALESCE(pv.stock_quantity, 0)
+                ELSE p.stock_quantity
+              END AS stock_quantity,
+              p.status,
+              p.is_active,
+              p.deleted_at,
+              pv.title AS variant_title,
+              pv.option_values AS variant_options,
+              pv.is_active AS variant_is_active,
+              COALESCE(NULLIF(pv.image_url, ''), img.image_url) AS primary_image
+       FROM cart_items ci
+       JOIN products p ON p.id = ci.product_id
+       LEFT JOIN product_variants pv ON pv.id = ci.variant_id
+       LEFT JOIN LATERAL (
+         SELECT image_url
+         FROM product_images pi
+         WHERE pi.product_id = p.id
+         ORDER BY pi.is_primary DESC, pi.sort_order ASC, pi.id ASC
+         LIMIT 1
+       ) img ON TRUE
+       WHERE ci.cart_id = $1
+       ORDER BY ci.created_at ASC, ci.id ASC`,
+      [cartId]
+    ),
+  ]);
 
-  const items = res.rows.map((row) => {
+  const items = itemsRes.rows.map((row) => {
     const price = Number(row.price);
     const variantValid = row.variant_id === null || Boolean(row.variant_is_active);
     return {
@@ -114,14 +143,68 @@ export async function getCartByUserId(userId) {
   const settings = await getStoreSettings('default');
   const itemCount = items.reduce((sum, item) => sum + item.quantity, 0);
   const rawSubtotal = items.reduce((sum, item) => sum + item.lineTotal, 0);
-  const totals = calculateTotals(rawSubtotal, settings);
+
+  let appliedCoupon = null;
+  let discountAmount = 0;
+  let freeShippingOverride = false;
+  let couponMessage = null;
+
+  const couponId = cartRowRes.rows[0]?.coupon_id || null;
+  if (couponId && itemCount > 0) {
+    const couponRow = await findCouponByIdModel(couponId);
+    if (couponRow) {
+      try {
+        const evalRes = evaluateCouponForSubtotal(couponRow, rawSubtotal);
+        appliedCoupon = {
+          id: evalRes.coupon.id,
+          code: evalRes.coupon.code,
+          description: evalRes.coupon.description,
+          discountType: evalRes.coupon.discountType,
+          discountValue: evalRes.coupon.discountValue,
+        };
+        discountAmount = evalRes.discountAmount;
+        freeShippingOverride = evalRes.freeShippingOverride;
+      } catch (err) {
+        couponMessage = err.message;
+      }
+    }
+  }
+
+  const totals = calculateTotals(rawSubtotal, settings, {
+    discountAmount,
+    freeShippingOverride,
+  });
 
   return {
     cartId,
     items,
     itemCount,
+    coupon: appliedCoupon,
+    couponMessage,
     ...totals,
   };
+}
+
+export async function applyCouponToUserCartModel(userId, code) {
+  const cart = await getCartByUserId(userId);
+  if (cart.items.length === 0) {
+    throw new Error('Add items to your cart before applying a promo code.');
+  }
+
+  const coupon = await findCouponByCodeModel(code);
+  const evaluation = evaluateCouponForSubtotal(coupon, cart.subtotal);
+
+  await query(`UPDATE carts SET coupon_id = $1, updated_at = NOW() WHERE id = $2`, [
+    evaluation.coupon.id,
+    cart.cartId,
+  ]);
+  return getCartByUserId(userId);
+}
+
+export async function removeCouponFromUserCartModel(userId) {
+  const cartId = await getOrCreateCartId(userId);
+  await query(`UPDATE carts SET coupon_id = NULL, updated_at = NOW() WHERE id = $1`, [cartId]);
+  return getCartByUserId(userId);
 }
 
 export async function findCartItemByIdForUser(itemId, userId) {
@@ -226,6 +309,7 @@ export async function removeCartItemForUser(itemId, userId) {
 export async function clearCartForUser(userId) {
   const cartId = await getOrCreateCartId(userId);
   await query(`DELETE FROM cart_items WHERE cart_id = $1`, [cartId]);
+  await query(`UPDATE carts SET coupon_id = NULL, updated_at = NOW() WHERE id = $1`, [cartId]);
   return getCartByUserId(userId);
 }
 
@@ -261,7 +345,6 @@ export async function mergeItemsIntoUserCart(userId, guestItems) {
         }
         availableStock = variant.stock_quantity;
       } else if (product.has_variants) {
-        // Cannot guess variant on merge if parent product uses variants
         continue;
       } else if (availableStock <= 0) {
         continue;

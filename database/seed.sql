@@ -11,6 +11,11 @@ BEGIN;
 
 -- Clear existing seed data in FK-safe order so seed.sql is safely re-runnable
 TRUNCATE TABLE
+    return_items,
+    returns,
+    shipment_items,
+    shipments,
+    payment_attempts,
     purchase_order_items,
     purchase_orders,
     suppliers,
@@ -24,6 +29,7 @@ TRUNCATE TABLE
     orders,
     cart_items,
     carts,
+    coupons,
     product_variants,
     product_images,
     products,
@@ -426,5 +432,16 @@ INSERT INTO purchase_order_items (
 ) VALUES
 (1, 6, NULL, 'KM-HOM-002', 'Terra Handcrafted Ceramic Vase Set', 20, 0, 32.00, 640.00),
 (1, 1, NULL, 'KM-AUD-001', 'KoraSound ANC Wireless Headphones', 8, 0, 110.00, 880.00);
+
+-- ----------------------------------------------------------------------------
+-- 14. COUPONS & PAYMENT ATTEMPTS
+-- ----------------------------------------------------------------------------
+INSERT INTO coupons (code, description, discount_type, discount_value, min_order_amount, max_discount_amount, is_active) VALUES
+('WELCOME10', '10% off orders of $50 or more (up to $40 savings)', 'percentage', 10.00, 50.00, 40.00, TRUE),
+('FREESHIP', 'Free standard shipping on orders of $25 or more', 'free_shipping', 0.00, 25.00, NULL, TRUE);
+
+INSERT INTO payment_attempts (order_id, payment_method, attempt_number, status, amount, provider_reference, notes)
+SELECT p.order_id, p.payment_method, 1, p.payment_status, p.amount, p.transaction_ref, 'Seeded initial payment attempt'
+FROM payments p;
 
 COMMIT;

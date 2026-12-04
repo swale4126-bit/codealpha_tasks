@@ -135,6 +135,12 @@ export default function CartDrawer() {
                   {formatMoney(cart.subtotal)}
                 </span>
               </div>
+              {Number(cart.discountAmount || 0) > 0 && (
+                <div className="flex items-center justify-between text-xs font-medium text-emerald-700">
+                  <span>Promo ({cart.coupon?.code || 'DISCOUNT'})</span>
+                  <span className="tabular-nums">-{formatMoney(cart.discountAmount)}</span>
+                </div>
+              )}
               <div className="flex items-center justify-between text-xs text-slate-600">
                 <span>Shipping</span>
                 <span className="tabular-nums">

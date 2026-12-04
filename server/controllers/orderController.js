@@ -8,11 +8,17 @@ import {
 } from '../services/orderService.js';
 
 export const checkout = asyncHandler(async (req, res) => {
-  const order = await placeOrder(req.user.id, req.body);
+  const idempotencyKey = req.get('Idempotency-Key') || req.body.idempotencyKey || null;
+  const { order, idempotentReplay } = await placeOrder(req.user.id, {
+    ...req.body,
+    idempotencyKey,
+  });
   return sendSuccess(res, {
-    statusCode: 201,
-    message: 'Order placed successfully',
-    data: { order },
+    statusCode: idempotentReplay ? 200 : 201,
+    message: idempotentReplay
+      ? 'Order retrieved from idempotent request'
+      : 'Order placed successfully',
+    data: { order, idempotentReplay },
   });
 });
 

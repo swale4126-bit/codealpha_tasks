@@ -1,18 +1,39 @@
 import AppError from '../utils/AppError.js';
 import { findProductByIdOrSlug } from '../models/productModel.js';
+import { evaluateCouponForSubtotal, findCouponByCodeModel } from '../models/couponModel.js';
 import {
+  applyCouponToUserCartModel,
   clearCartForUser,
   findCartItemByIdForUser,
   findCartItemByProductForUser,
   getCartByUserId,
   mergeItemsIntoUserCart,
   removeCartItemForUser,
+  removeCouponFromUserCartModel,
   updateCartItemQuantityForUser,
   upsertCartItemForUser,
 } from '../models/cartModel.js';
 
 export async function getUserCart(userId) {
   return getCartByUserId(userId);
+}
+
+export async function applyCartCoupon(userId, code) {
+  try {
+    return await applyCouponToUserCartModel(userId, code);
+  } catch (err) {
+    if (err.isOperational) throw err;
+    throw new AppError(400, err.message);
+  }
+}
+
+export async function removeCartCoupon(userId) {
+  return removeCouponFromUserCartModel(userId);
+}
+
+export async function previewCouponForSubtotal(code, subtotal) {
+  const coupon = await findCouponByCodeModel(code);
+  return evaluateCouponForSubtotal(coupon, subtotal);
 }
 
 export async function addItemToUserCart(userId, { productId, variantId = null, quantity }) {

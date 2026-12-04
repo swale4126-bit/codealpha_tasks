@@ -13,7 +13,15 @@ import Breadcrumbs from '../../components/common/Breadcrumbs.jsx';
 import Button from '../../components/common/Button.jsx';
 import { Input, Textarea } from '../../components/common/FormField.jsx';
 import SafeImage from '../../components/common/SafeImage.jsx';
+import PromoCodeBox from '../../components/cart/PromoCodeBox.jsx';
 import { EmptyState, LoadingSpinner } from '../../components/common/StateBlocks.jsx';
+
+function generateIdempotencyKey() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `km_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
 
 export default function CheckoutPage() {
   const { user } = useAuth();
@@ -42,6 +50,12 @@ export default function CheckoutPage() {
   const [notes, setNotes] = useState('');
   const [placingOrder, setPlacingOrder] = useState(false);
   const [loadingInitial, setLoadingInitial] = useState(true);
+  const [idempotencyKey, setIdempotencyKey] = useState(() => generateIdempotencyKey());
+
+  const checkoutSignature = `${cart.itemCount}-${cart.subtotal}-${cart.discountAmount || 0}-${cart.coupon?.code || ''}-${selectedAddressId || 'new'}-${paymentMethod}`;
+  useEffect(() => {
+    setIdempotencyKey(generateIdempotencyKey());
+  }, [checkoutSignature]);
 
   const activePaymentMethod =
     paymentMethod === 'simulated_card' && !settings.enableSimulatedCard
@@ -145,11 +159,15 @@ export default function CheckoutPage() {
 
     setPlacingOrder(true);
     try {
-      const order = await createOrderRequest({
-        addressId: finalAddressId || undefined,
-        paymentMethod: activePaymentMethod,
-        notes: notes.trim() || undefined,
-      });
+      const order = await createOrderRequest(
+        {
+          addressId: finalAddressId || undefined,
+          paymentMethod: activePaymentMethod,
+          couponCode: cart.coupon?.code || undefined,
+          notes: notes.trim() || undefined,
+        },
+        idempotencyKey
+      );
 
       await refreshCart();
       toast.success('Order placed successfully!');
@@ -451,6 +469,14 @@ export default function CheckoutPage() {
                   {formatMoney(cart.subtotal)}
                 </span>
               </div>
+              {Number(cart.discountAmount || 0) > 0 && (
+                <div className="flex justify-between text-emerald-700">
+                  <span>Promo ({cart.coupon?.code || 'DISCOUNT'})</span>
+                  <span className="font-semibold tabular-nums">
+                    -{formatMoney(cart.discountAmount)}
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between text-slate-600">
                 <span>Shipping</span>
                 <span className="tabular-nums">
@@ -474,6 +500,8 @@ export default function CheckoutPage() {
                 </span>
               </div>
             </div>
+
+            <PromoCodeBox />
 
             <Button type="submit" size="lg" loading={placingOrder} className="w-full">
               Place Order &bull; {formatMoney(cart.totalAmount)}

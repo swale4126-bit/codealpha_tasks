@@ -68,6 +68,16 @@ export const createOrderValidation = [
     .trim()
     .notEmpty()
     .withMessage('Postal code is required'),
+  body('couponCode')
+    .optional({ values: 'falsy' })
+    .trim()
+    .isLength({ min: 2, max: 40 })
+    .withMessage('Invalid couponCode length'),
+  body('idempotencyKey')
+    .optional({ values: 'falsy' })
+    .trim()
+    .isLength({ max: 120 })
+    .withMessage('idempotencyKey must be 120 characters or fewer'),
   body('notes')
     .optional({ values: 'falsy' })
     .trim()

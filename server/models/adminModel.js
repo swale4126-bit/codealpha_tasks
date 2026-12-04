@@ -1,5 +1,6 @@
 import pool, { withTransaction } from '../config/db.js';
 import { applyInventoryAdjustmentModel } from './inventoryModel.js';
+import { appendPaymentAttempt } from './fulfillmentModel.js';
 import { commitOrderFulfillmentInventory, restoreOrderInventory } from './orderModel.js';
 
 /**
@@ -8,12 +9,13 @@ import { commitOrderFulfillmentInventory, restoreOrderInventory } from './orderM
 export async function fetchDashboardMetrics() {
   const [revenueRes, ordersCountRes, customersCountRes, lowStockCountRes, statusBreakdownRes, recentOrdersRes, lowStockItemsRes] =
     await Promise.all([
-      // Gross settled revenue (orders not cancelled with paid payments)
+      // Gross settled revenue (orders not cancelled with settled/collected payments, net of refunds)
       pool.query(`
-        SELECT COALESCE(SUM(o.total_amount), 0)::numeric(12, 2) AS gross_revenue
+        SELECT COALESCE(SUM(GREATEST(o.total_amount - COALESCE(p.refunded_amount, 0), 0)), 0)::numeric(12, 2) AS gross_revenue
         FROM orders o
         LEFT JOIN payments p ON p.order_id = o.id
-        WHERE o.status != 'cancelled' AND (p.payment_status = 'simulated_paid' OR o.status = 'delivered');
+        WHERE o.status != 'cancelled'
+          AND p.payment_status IN ('simulated_paid', 'paid', 'collected', 'partially_refunded');
       `),
       // Total orders
       pool.query(`
@@ -247,12 +249,17 @@ export async function findAdminOrders({ status, search, page = 1, limit = 15 }) 
       o.id,
       o.order_number,
       o.subtotal,
+      o.coupon_code,
+      o.discount_amount,
       o.shipping_fee,
       o.tax_amount,
       o.total_amount,
       o.status,
+      o.fulfillment_status,
+      o.return_status,
       COALESCE(p.payment_status, 'pending') AS payment_status,
       COALESCE(p.payment_method, 'cash_on_delivery') AS payment_method,
+      COALESCE(p.refunded_amount, 0) AS refunded_amount,
       o.shipping_address_snapshot,
       o.notes,
       o.created_at,
@@ -277,12 +284,17 @@ export async function findAdminOrders({ status, search, page = 1, limit = 15 }) 
       id: row.id,
       orderNumber: row.order_number,
       subtotal: parseFloat(row.subtotal),
+      couponCode: row.coupon_code || null,
+      discountAmount: parseFloat(row.discount_amount || 0),
       shippingFee: parseFloat(row.shipping_fee),
       taxAmount: parseFloat(row.tax_amount),
       totalAmount: parseFloat(row.total_amount),
       status: row.status,
+      fulfillmentStatus: row.fulfillment_status || 'unfulfilled',
+      returnStatus: row.return_status || 'none',
       paymentStatus: row.payment_status,
       paymentMethod: row.payment_method,
+      refundedAmount: parseFloat(row.refunded_amount || 0),
       shippingAddressSnapshot: row.shipping_address_snapshot,
       notes: row.notes,
       createdAt: row.created_at,
@@ -306,14 +318,15 @@ export async function findAdminOrders({ status, search, page = 1, limit = 15 }) 
 
 /**
  * Admin updates order status.
- * If status changed to 'cancelled', restores product inventory atomically.
- * If status changed to 'delivered' and payment was COD, marks payment 'simulated_paid'.
+ * If status changed to 'cancelled', restores product inventory atomically and voids/refunds payment.
+ * If status changed to 'delivered' and payment was unpaid COD, marks payment 'collected' (NOT 'simulated_paid').
  */
 export async function updateOrderStatusModel(orderId, nextStatus, actorUserId = null) {
   return await withTransaction(async (client) => {
     // 1. Fetch current order with row lock on orders table
     const currentOrderRes = await client.query(
-      `SELECT o.id, o.order_number, o.status, p.payment_status, p.payment_method
+      `SELECT o.id, o.order_number, o.status, o.fulfillment_status,
+              p.payment_status, p.payment_method, p.amount AS payment_amount
        FROM orders o
        LEFT JOIN payments p ON p.order_id = o.id
        WHERE o.id = $1 FOR UPDATE OF o;`,
@@ -333,33 +346,62 @@ export async function updateOrderStatusModel(orderId, nextStatus, actorUserId = 
       throw err;
     }
 
-    // If cancelling, restore inventory and update payment
+    // If cancelling, restore inventory and update payment + attempts
     if (nextStatus === 'cancelled') {
       await restoreOrderInventory(client, orderId, actorUserId);
 
+      const wasSettled = ['simulated_paid', 'paid', 'collected', 'partially_refunded'].includes(
+        currentOrder.payment_status
+      );
+      const nextPaymentStatus = wasSettled ? 'refunded' : 'failed';
+
       if (currentOrder.payment_status) {
-        const nextPaymentStatus =
-          currentOrder.payment_status === 'simulated_paid' ? 'refunded' : 'failed';
-        await client.query(
-          `UPDATE payments SET payment_status = $1, updated_at = NOW() WHERE order_id = $2;`,
-          [nextPaymentStatus, orderId]
-        );
+        if (wasSettled) {
+          await client.query(
+            `UPDATE payments
+             SET payment_status = 'refunded', refunded_amount = amount, updated_at = NOW()
+             WHERE order_id = $1;`,
+            [orderId]
+          );
+          await appendPaymentAttempt(client, {
+            orderId,
+            paymentMethod: currentOrder.payment_method || 'simulated_card',
+            status: 'refunded',
+            amount: Number(currentOrder.payment_amount || 0),
+            providerReference: `ADM-REF-${currentOrder.order_number}`,
+            actorUserId,
+            notes: 'Full refund issued on admin order cancellation',
+          });
+        } else {
+          await client.query(
+            `UPDATE payments SET payment_status = 'failed', updated_at = NOW() WHERE order_id = $1;`,
+            [orderId]
+          );
+          await appendPaymentAttempt(client, {
+            orderId,
+            paymentMethod: currentOrder.payment_method || 'cash_on_delivery',
+            status: 'failed',
+            amount: Number(currentOrder.payment_amount || 0),
+            providerReference: `ADM-VOID-${currentOrder.order_number}`,
+            actorUserId,
+            notes: 'Unpaid payment voided on admin order cancellation',
+          });
+        }
       }
 
       const updateRes = await client.query(
         `
         UPDATE orders
-        SET status = 'cancelled', updated_at = NOW()
+        SET status = 'cancelled', fulfillment_status = 'cancelled', updated_at = NOW()
         WHERE id = $1
-        RETURNING id, order_number, status, updated_at;
+        RETURNING id, order_number, status, fulfillment_status, updated_at;
       `,
         [orderId]
       );
 
       return {
         ...updateRes.rows[0],
-        paymentStatus:
-          currentOrder.payment_status === 'simulated_paid' ? 'refunded' : 'failed',
+        paymentStatus: nextPaymentStatus,
       };
     }
 
@@ -368,24 +410,49 @@ export async function updateOrderStatusModel(orderId, nextStatus, actorUserId = 
       await commitOrderFulfillmentInventory(client, orderId, actorUserId);
     }
 
-    // If delivering a COD order, mark payment as completed (simulated_paid)
+    // COD Accuracy Fix: delivering an unpaid COD order records authentic 'collected' status, never 'simulated_paid'
     let newPaymentStatus = currentOrder.payment_status;
-    if (nextStatus === 'delivered' && currentOrder.payment_method === 'cash_on_delivery') {
-      newPaymentStatus = 'simulated_paid';
+    if (
+      nextStatus === 'delivered' &&
+      currentOrder.payment_method === 'cash_on_delivery' &&
+      currentOrder.payment_status === 'pending'
+    ) {
+      newPaymentStatus = 'collected';
       await client.query(
-        `UPDATE payments SET payment_status = 'simulated_paid', paid_at = NOW(), updated_at = NOW() WHERE order_id = $1;`,
-        [orderId]
+        `UPDATE payments
+         SET payment_status = 'collected',
+             collected_by = $2,
+             collected_at = NOW(),
+             paid_at = COALESCE(paid_at, NOW()),
+             updated_at = NOW()
+         WHERE order_id = $1;`,
+        [orderId, actorUserId || null]
       );
+      await appendPaymentAttempt(client, {
+        orderId,
+        paymentMethod: 'cash_on_delivery',
+        status: 'collected',
+        amount: Number(currentOrder.payment_amount || 0),
+        providerReference: `CASH-DEL-${currentOrder.order_number}`,
+        actorUserId,
+        notes: 'COD cash collected upon delivery confirmation',
+      });
     }
 
+    const markFulfilled = nextStatus === 'shipped' || nextStatus === 'delivered';
     const updateRes = await client.query(
       `
       UPDATE orders
-      SET status = $1, updated_at = NOW()
+      SET status = $1,
+          fulfillment_status = CASE
+            WHEN $3::boolean AND fulfillment_status NOT IN ('returned', 'partially_returned') THEN 'fulfilled'
+            ELSE fulfillment_status
+          END,
+          updated_at = NOW()
       WHERE id = $2
-      RETURNING id, order_number, status, updated_at;
+      RETURNING id, order_number, status, fulfillment_status, updated_at;
     `,
-      [nextStatus, orderId]
+      [nextStatus, orderId, markFulfilled]
     );
 
     return {

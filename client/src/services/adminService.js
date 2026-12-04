@@ -75,3 +75,54 @@ export async function updateAdminProductInventory(productId, payload) {
   const response = await api.patch(`/admin/products/${productId}/inventory`, payload);
   return response.data;
 }
+
+export async function collectAdminOrderPayment(orderId, payload = {}) {
+  const response = await api.post(`/admin/orders/${orderId}/payment-collect`, payload);
+  return response.data.data.payment;
+}
+
+export async function refundAdminOrderPayment(orderId, payload) {
+  const response = await api.post(`/admin/orders/${orderId}/payment-refund`, payload);
+  return response.data.data.payment;
+}
+
+export async function createAdminOrderShipment(orderId, payload) {
+  const response = await api.post(`/admin/orders/${orderId}/shipments`, payload);
+  return response.data.data;
+}
+
+export async function updateAdminShipment(shipmentId, payload) {
+  const response = await api.patch(`/admin/shipments/${shipmentId}`, payload);
+  return response.data.data.shipment;
+}
+
+export async function getAdminReturns(params = {}) {
+  const cleanParams = Object.fromEntries(
+    Object.entries(params).filter(([, v]) => v !== '' && v !== null && v !== undefined)
+  );
+  const response = await api.get('/admin/returns', { params: cleanParams });
+  return {
+    returns: response.data.data.returns,
+    meta: response.data.meta,
+  };
+}
+
+export async function processAdminReturn(returnId, payload) {
+  const response = await api.patch(`/admin/returns/${returnId}`, payload);
+  return response.data.data.returnRequest;
+}
+
+export async function getAdminCoupons() {
+  const response = await api.get('/admin/coupons');
+  return response.data.data.coupons;
+}
+
+export async function createAdminCoupon(payload) {
+  const response = await api.post('/admin/coupons', payload);
+  return response.data.data.coupon;
+}
+
+export async function updateAdminCoupon(couponId, payload) {
+  const response = await api.patch(`/admin/coupons/${couponId}`, payload);
+  return response.data.data.coupon;
+}

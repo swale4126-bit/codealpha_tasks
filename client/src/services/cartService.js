@@ -33,3 +33,18 @@ export async function mergeCartRequest(items) {
   const res = await api.post('/cart/merge', { items });
   return res.data.data.cart;
 }
+
+export async function applyCouponRequest(code) {
+  const res = await api.post('/cart/coupon', { code });
+  return res.data.data.cart;
+}
+
+export async function removeCouponRequest() {
+  const res = await api.delete('/cart/coupon');
+  return res.data.data.cart;
+}
+
+export async function previewCouponRequest(code, subtotal = 0) {
+  const res = await api.post('/cart/preview-coupon', { code, subtotal });
+  return res.data.data;
+}

@@ -69,6 +69,30 @@ import {
   updatePurchaseOrderStatusValidator,
   updateSupplierValidator,
 } from '../validators/purchasingValidator.js';
+import {
+  collectOrderPaymentHandler,
+  createShipmentHandler,
+  getAdminReturnsHandler,
+  processAdminReturnHandler,
+  refundOrderPaymentHandler,
+  updateShipmentHandler,
+} from '../controllers/fulfillmentController.js';
+import {
+  collectCodPaymentValidator,
+  createShipmentValidator,
+  processReturnValidator,
+  refundPaymentValidator,
+  updateShipmentValidator,
+} from '../validators/fulfillmentValidator.js';
+import {
+  createCouponHandler,
+  getCouponsHandler,
+  updateCouponHandler,
+} from '../controllers/couponController.js';
+import {
+  createCouponValidator,
+  updateCouponValidator,
+} from '../validators/couponValidator.js';
 
 const router = Router();
 
@@ -121,6 +145,20 @@ router.post('/purchase-orders/:id/receive', receivePurchaseOrderValidator, recei
 
 router.get('/orders', getOrders);
 router.patch('/orders/:id/status', updateOrderStatusValidator, updateOrderStatus);
+
+// Phase 7: Payments (COD collection & refunds), Shipments, Returns & Coupons
+router.post('/orders/:id/payment-collect', collectCodPaymentValidator, collectOrderPaymentHandler);
+router.post('/orders/:id/payment-refund', refundPaymentValidator, refundOrderPaymentHandler);
+router.post('/orders/:id/shipments', createShipmentValidator, createShipmentHandler);
+router.patch('/shipments/:id', updateShipmentValidator, updateShipmentHandler);
+
+router.get('/returns', getAdminReturnsHandler);
+router.patch('/returns/:id', processReturnValidator, processAdminReturnHandler);
+
+router.get('/coupons', getCouponsHandler);
+router.post('/coupons', createCouponValidator, createCouponHandler);
+router.patch('/coupons/:id', updateCouponValidator, updateCouponHandler);
+
 router.get('/customers', getCustomers);
 router.patch('/customers/:id/status', updateCustomerStatusValidator, updateCustomerStatus);
 

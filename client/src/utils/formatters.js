@@ -60,8 +60,18 @@ export function getPaymentStatusMeta(payment) {
   switch (status) {
     case 'simulated_paid':
       return { label: 'Paid (Simulated)', variant: 'success' };
+    case 'paid':
+      return { label: 'Paid', variant: 'success' };
+    case 'collected':
+      return { label: 'Cash Collected (COD)', variant: 'success' };
+    case 'partially_refunded':
+      return { label: 'Partially Refunded', variant: 'warning' };
+    case 'authorized':
+      return { label: 'Authorized', variant: 'brand' };
     case 'refunded':
       return { label: 'Refunded', variant: 'neutral' };
+    case 'voided':
+      return { label: 'Voided', variant: 'neutral' };
     case 'failed':
       return { label: 'Cancelled / Void', variant: 'danger' };
     default:
@@ -69,5 +79,39 @@ export function getPaymentStatusMeta(payment) {
         label: method === 'cash_on_delivery' ? 'Pay on Delivery (COD)' : 'Pending',
         variant: 'warning',
       };
+  }
+}
+
+export function getFulfillmentStatusMeta(status) {
+  switch (status) {
+    case 'fulfilled':
+      return { label: 'Fulfilled', variant: 'success' };
+    case 'partially_fulfilled':
+      return { label: 'Partial Shipment', variant: 'brand' };
+    case 'returned':
+      return { label: 'Returned', variant: 'neutral' };
+    case 'partially_returned':
+      return { label: 'Partial Return', variant: 'warning' };
+    case 'cancelled':
+      return { label: 'Cancelled', variant: 'danger' };
+    default:
+      return { label: 'Unfulfilled', variant: 'warning' };
+  }
+}
+
+export function getReturnStatusMeta(status) {
+  switch (status) {
+    case 'requested':
+      return { label: 'Return Requested', variant: 'warning' };
+    case 'approved':
+      return { label: 'Return Approved', variant: 'brand' };
+    case 'received':
+      return { label: 'Return Received', variant: 'brand' };
+    case 'refunded':
+      return { label: 'Return Refunded', variant: 'success' };
+    case 'rejected':
+      return { label: 'Return Rejected', variant: 'danger' };
+    default:
+      return { label: 'None', variant: 'neutral' };
   }
 }

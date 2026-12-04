@@ -7,7 +7,10 @@ import {
   findOrdersByUserId,
 } from '../models/orderModel.js';
 
-export async function placeOrder(userId, { addressId, shippingAddress, paymentMethod, notes }) {
+export async function placeOrder(
+  userId,
+  { addressId, shippingAddress, paymentMethod, notes, couponCode, idempotencyKey }
+) {
   let resolvedAddress = shippingAddress;
 
   if (addressId) {
@@ -36,6 +39,8 @@ export async function placeOrder(userId, { addressId, shippingAddress, paymentMe
     shippingAddress: resolvedAddress,
     paymentMethod,
     notes,
+    couponCode,
+    idempotencyKey,
   });
 }
 

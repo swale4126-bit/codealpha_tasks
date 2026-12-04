@@ -1,5 +1,6 @@
 import { query, withTransaction } from '../config/db.js';
 import { calculateTotals, getOrCreateCartId } from './cartModel.js';
+import { evaluateCouponForSubtotal } from './couponModel.js';
 import { getStoreSettings } from './settingsModel.js';
 import {
   appendInventoryMovement,
@@ -9,6 +10,12 @@ import {
   getDefaultLocationId,
   syncCatalogAvailableStock,
 } from './inventoryModel.js';
+import {
+  appendPaymentAttempt,
+  findPaymentAttemptsByOrderId,
+  findReturnsByOrderId,
+  findShipmentsByOrderId,
+} from './fulfillmentModel.js';
 import AppError from '../utils/AppError.js';
 
 function mapOrderItem(row) {
@@ -34,22 +41,34 @@ function mapPayment(row) {
     paymentMethod: row.payment_method,
     paymentStatus: row.payment_status,
     amount: Number(row.payment_amount),
+    refundedAmount: Number(row.payment_refunded_amount || 0),
     transactionRef: row.transaction_ref,
+    collectedAt: row.payment_collected_at || null,
     paidAt: row.paid_at,
     createdAt: row.payment_created_at,
   };
 }
 
-function mapOrder(row, items = [], payment = null) {
+function mapOrder(
+  row,
+  items = [],
+  payment = null,
+  { paymentAttempts = [], shipments = [], returns = [] } = {}
+) {
   if (!row) return null;
   return {
     id: row.id,
     orderNumber: row.order_number,
     userId: row.user_id,
+    idempotencyKey: row.idempotency_key || null,
+    couponCode: row.coupon_code || null,
     customerName: row.customer_name || null,
     customerEmail: row.customer_email || null,
     status: row.status,
+    fulfillmentStatus: row.fulfillment_status || 'unfulfilled',
+    returnStatus: row.return_status || 'none',
     subtotal: Number(row.subtotal),
+    discountAmount: Number(row.discount_amount || 0),
     shippingFee: Number(row.shipping_fee),
     taxAmount: Number(row.tax_amount),
     totalAmount: Number(row.total_amount),
@@ -58,6 +77,9 @@ function mapOrder(row, items = [], payment = null) {
     itemsCount: row.items_count !== undefined ? Number(row.items_count) : items.length,
     items,
     payment,
+    paymentAttempts,
+    shipments,
+    returns,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -70,10 +92,6 @@ export function generateOrderNumber(prefix = 'KM') {
   return `${cleanPrefix}-${year}-${rand}`;
 }
 
-/**
- * Transitions active order stock reservations into permanent on-hand deductions
- * when an order is shipped or delivered (idempotent once committed).
- */
 export async function commitOrderFulfillmentInventory(client, orderId, actorUserId = null) {
   const resRows = await client.query(
     `SELECT sr.*, p.name AS product_name, COALESCE(pv.sku, p.sku) AS sku, pv.title AS variant_title
@@ -139,10 +157,6 @@ export async function commitOrderFulfillmentInventory(client, orderId, actorUser
   }
 }
 
-/**
- * Shared atomic helper used by both customer and admin cancellation flows
- * to release reserved holds or restock dispatched items with full ledger audit.
- */
 export async function restoreOrderInventory(client, orderId, actorUserId = null) {
   const resRows = await client.query(
     `SELECT sr.*, p.name AS product_name, COALESCE(pv.sku, p.sku) AS sku, pv.title AS variant_title
@@ -194,7 +208,6 @@ export async function restoreOrderInventory(client, orderId, actorUserId = null)
           createdBy: actorUserId,
         });
       } else {
-        // Already committed/deducted from on_hand -> physically restock
         const nextOnHand = prevOnHand + r.quantity;
         const nextAvailable = Math.max(
           nextOnHand - level.reserved_quantity - level.unavailable_quantity,
@@ -232,7 +245,6 @@ export async function restoreOrderInventory(client, orderId, actorUserId = null)
     return;
   }
 
-  // Fallback for pre-Phase-6 legacy orders without stock_reservations rows
   const itemsRes = await client.query(
     `SELECT oi.product_id, oi.variant_id, oi.quantity, oi.product_name_snapshot, oi.product_sku_snapshot
      FROM order_items oi WHERE oi.order_id = $1`,
@@ -280,9 +292,34 @@ export async function createOrderFromCart({
   shippingAddress,
   paymentMethod,
   notes = null,
+  couponCode = null,
+  idempotencyKey = null,
 }) {
-  return withTransaction(async (client) => {
+  const cleanIdempotencyKey = idempotencyKey ? String(idempotencyKey).trim() : null;
+  if (cleanIdempotencyKey) {
+    const existingRes = await query(
+      `SELECT id FROM orders WHERE user_id = $1 AND idempotency_key = $2`,
+      [userId, cleanIdempotencyKey]
+    );
+    if (existingRes.rows[0]) {
+      const replayOrder = await findOrderById(existingRes.rows[0].id, userId);
+      return { order: replayOrder, idempotentReplay: true };
+    }
+  }
+
+  const createdOrderId = await withTransaction(async (client) => {
     await expireStaleReservationsModel(client);
+
+    // Recheck idempotency inside transaction boundary for concurrency safety
+    if (cleanIdempotencyKey) {
+      const raceRes = await client.query(
+        `SELECT id FROM orders WHERE user_id = $1 AND idempotency_key = $2 FOR UPDATE`,
+        [userId, cleanIdempotencyKey]
+      );
+      if (raceRes.rows[0]) {
+        return { existingOrderId: raceRes.rows[0].id };
+      }
+    }
 
     const settings = await getStoreSettings('default', client);
     const defaultLocId = await getDefaultLocationId(client);
@@ -295,13 +332,16 @@ export async function createOrderFromCart({
     }
 
     const cartId = await getOrCreateCartId(userId, client);
-    const cartItemsRes = await client.query(
-      `SELECT ci.id, ci.product_id, ci.variant_id, ci.quantity
-       FROM cart_items ci
-       WHERE ci.cart_id = $1
-       ORDER BY ci.id ASC`,
-      [cartId]
-    );
+    const [cartMetaRes, cartItemsRes] = await Promise.all([
+      client.query(`SELECT coupon_id FROM carts WHERE id = $1`, [cartId]),
+      client.query(
+        `SELECT ci.id, ci.product_id, ci.variant_id, ci.quantity
+         FROM cart_items ci
+         WHERE ci.cart_id = $1
+         ORDER BY ci.id ASC`,
+        [cartId]
+      ),
+    ]);
 
     if (cartItemsRes.rows.length === 0) {
       throw new AppError(400, 'Your shopping cart is empty.');
@@ -363,7 +403,6 @@ export async function createOrderFromCart({
         );
       }
 
-      // Lock inventory levels across active locations (default first) and backfill if missing
       let levelsRes = await client.query(
         `SELECT il.*
          FROM inventory_levels il
@@ -460,21 +499,95 @@ export async function createOrderFromCart({
       });
     }
 
-    const { subtotal, shippingFee, taxAmount, totalAmount } = calculateTotals(rawSubtotal, settings);
+    // Lock and validate coupon if applied on checkout payload or cart
+    let appliedCoupon = null;
+    let couponDiscountAmount = 0;
+    let freeShippingOverride = false;
+
+    const cartCouponId = cartMetaRes.rows[0]?.coupon_id || null;
+    if (couponCode && String(couponCode).trim()) {
+      const cRes = await client.query(
+        `SELECT * FROM coupons WHERE UPPER(code) = UPPER($1) FOR UPDATE`,
+        [String(couponCode).trim()]
+      );
+      const row = cRes.rows[0];
+      const mapped = row
+        ? {
+            id: row.id,
+            code: row.code,
+            description: row.description,
+            discountType: row.discount_type,
+            discountValue: Number(row.discount_value),
+            minOrderAmount: Number(row.min_order_amount),
+            maxDiscountAmount:
+              row.max_discount_amount !== null ? Number(row.max_discount_amount) : null,
+            usageLimit: row.usage_limit !== null ? Number(row.usage_limit) : null,
+            usageCount: Number(row.usage_count || 0),
+            startsAt: row.starts_at,
+            expiresAt: row.expires_at,
+            isActive: row.is_active,
+          }
+        : null;
+      const evaluated = evaluateCouponForSubtotal(mapped, rawSubtotal);
+      appliedCoupon = evaluated.coupon;
+      couponDiscountAmount = evaluated.discountAmount;
+      freeShippingOverride = evaluated.freeShippingOverride;
+    } else if (cartCouponId) {
+      const cRes = await client.query(`SELECT * FROM coupons WHERE id = $1 FOR UPDATE`, [
+        cartCouponId,
+      ]);
+      const row = cRes.rows[0];
+      if (row) {
+        try {
+          const mapped = {
+            id: row.id,
+            code: row.code,
+            description: row.description,
+            discountType: row.discount_type,
+            discountValue: Number(row.discount_value),
+            minOrderAmount: Number(row.min_order_amount),
+            maxDiscountAmount:
+              row.max_discount_amount !== null ? Number(row.max_discount_amount) : null,
+            usageLimit: row.usage_limit !== null ? Number(row.usage_limit) : null,
+            usageCount: Number(row.usage_count || 0),
+            startsAt: row.starts_at,
+            expiresAt: row.expires_at,
+            isActive: row.is_active,
+          };
+          const evaluated = evaluateCouponForSubtotal(mapped, rawSubtotal);
+          appliedCoupon = evaluated.coupon;
+          couponDiscountAmount = evaluated.discountAmount;
+          freeShippingOverride = evaluated.freeShippingOverride;
+        } catch {
+          // If a previously attached cart coupon ceased meeting subtotal minimum, ignore silently on checkout
+        }
+      }
+    }
+
+    const { subtotal, discountAmount, shippingFee, taxAmount, totalAmount } = calculateTotals(
+      rawSubtotal,
+      settings,
+      { discountAmount: couponDiscountAmount, freeShippingOverride }
+    );
     const orderNumber = generateOrderNumber(settings.orderNumberPrefix);
 
     const orderRes = await client.query(
       `INSERT INTO orders (
-         order_number, user_id, status, subtotal, shipping_fee, tax_amount, total_amount,
+         order_number, user_id, idempotency_key, coupon_id, coupon_code,
+         status, fulfillment_status, return_status,
+         subtotal, discount_amount, shipping_fee, tax_amount, total_amount,
          shipping_address_snapshot, notes
        )
-       VALUES ($1, $2, 'pending', $3, $4, $5, $6, $7, $8)
-       RETURNING id, order_number, user_id, status, subtotal, shipping_fee, tax_amount,
-                 total_amount, shipping_address_snapshot, notes, created_at, updated_at`,
+       VALUES ($1, $2, $3, $4, $5, 'pending', 'unfulfilled', 'none', $6, $7, $8, $9, $10, $11, $12)
+       RETURNING id`,
       [
         orderNumber,
         userId,
+        cleanIdempotencyKey,
+        appliedCoupon?.id || null,
+        appliedCoupon?.code || null,
         subtotal,
+        discountAmount,
         shippingFee,
         taxAmount,
         totalAmount,
@@ -482,9 +595,14 @@ export async function createOrderFromCart({
         notes ? notes.trim() : null,
       ]
     );
-    const order = orderRes.rows[0];
+    const orderId = orderRes.rows[0].id;
 
-    // Record stock reservations + immutable ledger movements linked to the placed order
+    if (appliedCoupon) {
+      await client.query(`UPDATE coupons SET usage_count = usage_count + 1 WHERE id = $1`, [
+        appliedCoupon.id,
+      ]);
+    }
+
     for (const resv of pendingReservations) {
       await client.query(
         `INSERT INTO stock_reservations (
@@ -495,7 +613,7 @@ export async function createOrderFromCart({
           resv.locationId,
           resv.productId,
           resv.variantId,
-          order.id,
+          orderId,
           userId,
           resv.quantity,
           `Reserved for order ${orderNumber}`,
@@ -517,25 +635,21 @@ export async function createOrderFromCart({
         resultingAvailable: resv.resultingAvailable,
         reason: `Stock reserved for order ${orderNumber}`,
         referenceType: 'order',
-        referenceId: order.id,
+        referenceId: orderId,
         createdBy: userId,
       });
     }
 
-    const insertedItems = [];
     for (const line of orderLines) {
-      const itemRes = await client.query(
+      await client.query(
         `INSERT INTO order_items (
            order_id, product_id, variant_id, product_name_snapshot, product_sku_snapshot,
            variant_title_snapshot, variant_options_snapshot, product_image_snapshot,
            unit_price_snapshot, quantity, line_total
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11)
-         RETURNING id, product_id, variant_id, product_name_snapshot, product_sku_snapshot,
-                   variant_title_snapshot, variant_options_snapshot, product_image_snapshot,
-                   unit_price_snapshot, quantity, line_total`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11)`,
         [
-          order.id,
+          orderId,
           line.productId,
           line.variantId,
           line.name,
@@ -548,7 +662,6 @@ export async function createOrderFromCart({
           line.lineTotal,
         ]
       );
-      insertedItems.push(mapOrderItem(itemRes.rows[0]));
     }
 
     const isSimulatedPaid = paymentMethod === 'simulated_card';
@@ -556,26 +669,40 @@ export async function createOrderFromCart({
     const transactionRef = isSimulatedPaid ? `SIM-${orderNumber}` : `COD-${orderNumber}`;
     const paidAt = isSimulatedPaid ? new Date() : null;
 
-    const paymentRes = await client.query(
+    await client.query(
       `INSERT INTO payments (
-         order_id, payment_method, payment_status, amount, transaction_ref, paid_at
+         order_id, payment_method, payment_status, amount, refunded_amount, transaction_ref, paid_at
        )
-       VALUES ($1, $2, $3, $4, $5, $6)
-       RETURNING id AS payment_id, payment_method, payment_status, amount AS payment_amount,
-                 transaction_ref, paid_at, created_at AS payment_created_at`,
-      [order.id, paymentMethod, paymentStatus, totalAmount, transactionRef, paidAt]
+       VALUES ($1, $2, $3, $4, 0.00, $5, $6)`,
+      [orderId, paymentMethod, paymentStatus, totalAmount, transactionRef, paidAt]
     );
-    const payment = mapPayment(paymentRes.rows[0]);
+
+    await appendPaymentAttempt(client, {
+      orderId,
+      paymentMethod,
+      status: paymentStatus,
+      amount: totalAmount,
+      providerReference: transactionRef,
+      actorUserId: userId,
+      notes: isSimulatedPaid
+        ? 'Instant simulated demo card authorization captured'
+        : 'Cash on Delivery scheduled for collection at delivery',
+    });
 
     if (isSimulatedPaid) {
-      await client.query(`UPDATE orders SET status = 'confirmed' WHERE id = $1`, [order.id]);
-      order.status = 'confirmed';
+      await client.query(`UPDATE orders SET status = 'confirmed' WHERE id = $1`, [orderId]);
     }
 
     await client.query(`DELETE FROM cart_items WHERE cart_id = $1`, [cartId]);
+    await client.query(`UPDATE carts SET coupon_id = NULL, updated_at = NOW() WHERE id = $1`, [
+      cartId,
+    ]);
 
-    return mapOrder(order, insertedItems, payment);
+    return { existingOrderId: orderId, created: true };
   });
+
+  const order = await findOrderById(createdOrderId.existingOrderId, userId);
+  return { order, idempotentReplay: !createdOrderId.created };
 }
 
 export async function findOrdersByUserId(userId, { page = 1, limit = 10, status } = {}) {
@@ -609,7 +736,9 @@ export async function findOrdersByUserId(userId, { page = 1, limit = 10, status 
             p.payment_method,
             p.payment_status,
             p.amount AS payment_amount,
+            p.refunded_amount AS payment_refunded_amount,
             p.transaction_ref,
+            p.collected_at AS payment_collected_at,
             p.paid_at,
             p.created_at AS payment_created_at,
             COUNT(oi.id)::int AS items_count
@@ -653,7 +782,9 @@ export async function findOrderById(orderId, userId = null) {
             p.payment_method,
             p.payment_status,
             p.amount AS payment_amount,
+            p.refunded_amount AS payment_refunded_amount,
             p.transaction_ref,
+            p.collected_at AS payment_collected_at,
             p.paid_at,
             p.created_at AS payment_created_at
      FROM orders o
@@ -666,14 +797,16 @@ export async function findOrderById(orderId, userId = null) {
   const orderRow = orderRes.rows[0];
   if (!orderRow) return null;
 
-  const itemsRes = await query(
-    `SELECT * FROM order_items WHERE order_id = $1 ORDER BY id ASC`,
-    [orderRow.id]
-  );
+  const [itemsRes, paymentAttempts, shipments, returns] = await Promise.all([
+    query(`SELECT * FROM order_items WHERE order_id = $1 ORDER BY id ASC`, [orderRow.id]),
+    findPaymentAttemptsByOrderId(orderRow.id),
+    findShipmentsByOrderId(orderRow.id),
+    findReturnsByOrderId(orderRow.id),
+  ]);
   const items = itemsRes.rows.map(mapOrderItem);
   const payment = mapPayment(orderRow);
 
-  return mapOrder(orderRow, items, payment);
+  return mapOrder(orderRow, items, payment, { paymentAttempts, shipments, returns });
 }
 
 export async function cancelOrderForUser(orderId, userId) {
@@ -701,17 +834,40 @@ export async function cancelOrderForUser(orderId, userId) {
     await restoreOrderInventory(client, orderId, userId);
 
     await client.query(
-      `UPDATE orders SET status = 'cancelled', updated_at = NOW() WHERE id = $1`,
+      `UPDATE orders
+       SET status = 'cancelled', fulfillment_status = 'cancelled', updated_at = NOW()
+       WHERE id = $1`,
       [orderId]
     );
 
-    await client.query(
-      `UPDATE payments
-       SET payment_status = CASE WHEN payment_status = 'simulated_paid' THEN 'refunded' ELSE 'failed' END,
-           updated_at = NOW()
-       WHERE order_id = $1`,
-      [orderId]
-    );
+    const payRes = await client.query(`SELECT * FROM payments WHERE order_id = $1 FOR UPDATE`, [
+      orderId,
+    ]);
+    const payRow = payRes.rows[0];
+    if (payRow) {
+      const wasSettled = ['simulated_paid', 'paid', 'collected'].includes(payRow.payment_status);
+      const nextStatus = wasSettled ? 'refunded' : 'failed';
+      const nextRefunded = wasSettled ? Number(payRow.amount) : Number(payRow.refunded_amount || 0);
+
+      await client.query(
+        `UPDATE payments
+         SET payment_status = $1, refunded_amount = $2, updated_at = NOW()
+         WHERE id = $3`,
+        [nextStatus, nextRefunded, payRow.id]
+      );
+
+      await appendPaymentAttempt(client, {
+        orderId,
+        paymentMethod: payRow.payment_method,
+        status: nextStatus,
+        amount: Number(payRow.amount),
+        providerReference: `CANC-${orderId}-${Date.now()}`,
+        actorUserId: userId,
+        notes: wasSettled
+          ? 'Automatic refund recorded upon customer cancellation'
+          : 'Unpaid payment voided upon customer cancellation',
+      });
+    }
   });
 
   return findOrderById(orderId, userId);

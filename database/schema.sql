@@ -190,11 +190,41 @@ CREATE INDEX IF NOT EXISTS idx_product_variants_product_id ON product_variants (
 CREATE INDEX IF NOT EXISTS idx_product_variants_sku ON product_variants (sku);
 
 -- ----------------------------------------------------------------------------
+-- 5C. COUPONS — Promotional discount codes
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS coupons (
+    id                  SERIAL PRIMARY KEY,
+    code                VARCHAR(40)    NOT NULL UNIQUE,
+    description         VARCHAR(255),
+    discount_type       VARCHAR(20)    NOT NULL,
+    discount_value      NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
+    min_order_amount    NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
+    max_discount_amount NUMERIC(10, 2),
+    usage_limit         INTEGER,
+    usage_count         INTEGER        NOT NULL DEFAULT 0,
+    starts_at           TIMESTAMPTZ,
+    expires_at          TIMESTAMPTZ,
+    is_active           BOOLEAN        NOT NULL DEFAULT TRUE,
+    created_at          TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    updated_at          TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+
+    CONSTRAINT chk_coupons_type CHECK (discount_type IN ('percentage', 'fixed_amount', 'free_shipping')),
+    CONSTRAINT chk_coupons_value CHECK (discount_value >= 0),
+    CONSTRAINT chk_coupons_min_order CHECK (min_order_amount >= 0),
+    CONSTRAINT chk_coupons_max_disc CHECK (max_discount_amount IS NULL OR max_discount_amount >= 0),
+    CONSTRAINT chk_coupons_usage_limit CHECK (usage_limit IS NULL OR usage_limit >= 1),
+    CONSTRAINT chk_coupons_usage_count CHECK (usage_count >= 0)
+);
+
+CREATE INDEX IF NOT EXISTS idx_coupons_code_active ON coupons (code) WHERE is_active = TRUE;
+
+-- ----------------------------------------------------------------------------
 -- 6. CARTS — Persistent active cart container (1:1 with users)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS carts (
     id              SERIAL PRIMARY KEY,
     user_id         INTEGER      NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+    coupon_id       INTEGER      REFERENCES coupons(id) ON DELETE SET NULL,
     created_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
@@ -233,8 +263,14 @@ CREATE TABLE IF NOT EXISTS orders (
     id                          SERIAL PRIMARY KEY,
     order_number                VARCHAR(40)    NOT NULL UNIQUE,
     user_id                     INTEGER        NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+    idempotency_key             VARCHAR(120),
+    coupon_id                   INTEGER        REFERENCES coupons(id) ON DELETE SET NULL,
+    coupon_code                 VARCHAR(40),
     status                      VARCHAR(25)    NOT NULL DEFAULT 'pending',
+    fulfillment_status          VARCHAR(30)    NOT NULL DEFAULT 'unfulfilled',
+    return_status               VARCHAR(30)    NOT NULL DEFAULT 'none',
     subtotal                    NUMERIC(10, 2) NOT NULL,
+    discount_amount             NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
     shipping_fee                NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
     tax_amount                  NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
     total_amount                NUMERIC(10, 2) NOT NULL,
@@ -246,10 +282,20 @@ CREATE TABLE IF NOT EXISTS orders (
     CONSTRAINT chk_orders_status CHECK (
         status IN ('pending', 'confirmed', 'processing', 'shipped', 'delivered', 'cancelled')
     ),
+    CONSTRAINT chk_orders_fulfillment_status CHECK (
+        fulfillment_status IN ('unfulfilled', 'partially_fulfilled', 'fulfilled', 'returned', 'cancelled')
+    ),
+    CONSTRAINT chk_orders_return_status CHECK (
+        return_status IN ('none', 'requested', 'approved', 'received', 'refunded', 'rejected')
+    ),
     CONSTRAINT chk_orders_amounts_non_negative CHECK (
-        subtotal >= 0 AND shipping_fee >= 0 AND tax_amount >= 0 AND total_amount >= 0
+        subtotal >= 0 AND discount_amount >= 0 AND shipping_fee >= 0 AND tax_amount >= 0 AND total_amount >= 0
     )
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_orders_user_idempotency
+    ON orders (user_id, idempotency_key)
+    WHERE idempotency_key IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_orders_user_id_created ON orders (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_orders_status_created ON orders (status, created_at DESC);
@@ -281,7 +327,7 @@ CREATE INDEX IF NOT EXISTS idx_order_items_product_id ON order_items (product_id
 CREATE INDEX IF NOT EXISTS idx_order_items_variant_id ON order_items (variant_id);
 
 -- ----------------------------------------------------------------------------
--- 10. PAYMENTS — COD or Simulated Demo Payment record (1:1 with orders)
+-- 10. PAYMENTS & PAYMENT_ATTEMPTS — Financial collection, COD & refunds
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS payments (
     id              SERIAL PRIMARY KEY,
@@ -289,17 +335,134 @@ CREATE TABLE IF NOT EXISTS payments (
     payment_method  VARCHAR(30)    NOT NULL,
     payment_status  VARCHAR(30)    NOT NULL DEFAULT 'pending',
     amount          NUMERIC(10, 2) NOT NULL,
+    refunded_amount NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
     transaction_ref VARCHAR(100)   UNIQUE,
+    collected_by    INTEGER        REFERENCES users(id) ON DELETE SET NULL,
+    collected_at    TIMESTAMPTZ,
+    notes           TEXT,
     paid_at         TIMESTAMPTZ,
     created_at      TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
 
     CONSTRAINT chk_payments_method CHECK (payment_method IN ('cash_on_delivery', 'simulated_card')),
-    CONSTRAINT chk_payments_status CHECK (payment_status IN ('pending', 'simulated_paid', 'failed', 'refunded')),
-    CONSTRAINT chk_payments_amount_non_negative CHECK (amount >= 0)
+    CONSTRAINT chk_payments_status CHECK (
+        payment_status IN (
+            'pending', 'authorized', 'paid', 'collected',
+            'partially_refunded', 'refunded', 'failed', 'voided', 'simulated_paid'
+        )
+    ),
+    CONSTRAINT chk_payments_amount_non_negative CHECK (amount >= 0 AND refunded_amount >= 0)
 );
 
 CREATE INDEX IF NOT EXISTS idx_payments_status ON payments (payment_status);
+
+CREATE TABLE IF NOT EXISTS payment_attempts (
+    id                 SERIAL PRIMARY KEY,
+    order_id           INTEGER        NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+    payment_method     VARCHAR(30)    NOT NULL,
+    attempt_number     INTEGER        NOT NULL DEFAULT 1,
+    status             VARCHAR(30)    NOT NULL,
+    amount             NUMERIC(10, 2) NOT NULL,
+    provider_reference VARCHAR(120),
+    actor_user_id      INTEGER        REFERENCES users(id) ON DELETE SET NULL,
+    notes              TEXT,
+    created_at         TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+
+    CONSTRAINT chk_pa_attempt_pos CHECK (attempt_number >= 1),
+    CONSTRAINT chk_pa_amount_non_neg CHECK (amount >= 0),
+    CONSTRAINT chk_pa_status CHECK (
+        status IN (
+            'pending', 'authorized', 'paid', 'collected',
+            'refunded', 'failed', 'voided', 'simulated_paid'
+        )
+    )
+);
+
+CREATE INDEX IF NOT EXISTS idx_payment_attempts_order ON payment_attempts (order_id, attempt_number DESC);
+
+-- ----------------------------------------------------------------------------
+-- 10B. SHIPMENTS & SHIPMENT_ITEMS — Dispatch & split-fulfillment tracking
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS shipments (
+    id              SERIAL PRIMARY KEY,
+    order_id        INTEGER      NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+    shipment_number VARCHAR(40)  NOT NULL UNIQUE,
+    carrier         VARCHAR(80),
+    tracking_number VARCHAR(120),
+    tracking_url    TEXT,
+    location_id     INTEGER      REFERENCES inventory_locations(id) ON DELETE SET NULL,
+    status          VARCHAR(30)  NOT NULL DEFAULT 'preparing',
+    notes           TEXT,
+    shipped_at      TIMESTAMPTZ,
+    delivered_at    TIMESTAMPTZ,
+    created_by      INTEGER      REFERENCES users(id) ON DELETE SET NULL,
+    created_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+
+    CONSTRAINT chk_shipments_status CHECK (
+        status IN ('preparing', 'packed', 'shipped', 'in_transit', 'delivered', 'returned')
+    )
+);
+
+CREATE INDEX IF NOT EXISTS idx_shipments_order ON shipments (order_id);
+
+CREATE TABLE IF NOT EXISTS shipment_items (
+    id            SERIAL PRIMARY KEY,
+    shipment_id   INTEGER NOT NULL REFERENCES shipments(id) ON DELETE CASCADE,
+    order_item_id INTEGER NOT NULL REFERENCES order_items(id) ON DELETE CASCADE,
+    quantity      INTEGER NOT NULL,
+
+    CONSTRAINT chk_shipment_items_qty_pos CHECK (quantity > 0)
+);
+
+CREATE INDEX IF NOT EXISTS idx_shipment_items_shipment ON shipment_items (shipment_id);
+CREATE INDEX IF NOT EXISTS idx_shipment_items_order_item ON shipment_items (order_item_id);
+
+-- ----------------------------------------------------------------------------
+-- 10C. RETURNS & RETURN_ITEMS — Customer RMA, inspection & refund workflow
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS returns (
+    id                  SERIAL PRIMARY KEY,
+    rma_number          VARCHAR(40)    NOT NULL UNIQUE,
+    order_id            INTEGER        NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+    user_id             INTEGER        NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    status              VARCHAR(30)    NOT NULL DEFAULT 'requested',
+    reason              VARCHAR(150)   NOT NULL,
+    customer_notes      TEXT,
+    admin_notes         TEXT,
+    refund_amount       NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
+    restock_location_id INTEGER        REFERENCES inventory_locations(id) ON DELETE SET NULL,
+    restock_condition   VARCHAR(20)    NOT NULL DEFAULT 'sellable',
+    reviewed_by         INTEGER        REFERENCES users(id) ON DELETE SET NULL,
+    reviewed_at         TIMESTAMPTZ,
+    refunded_at         TIMESTAMPTZ,
+    created_at          TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    updated_at          TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+
+    CONSTRAINT chk_returns_status CHECK (
+        status IN ('requested', 'approved', 'received', 'refunded', 'rejected')
+    ),
+    CONSTRAINT chk_returns_refund_non_neg CHECK (refund_amount >= 0),
+    CONSTRAINT chk_returns_condition CHECK (restock_condition IN ('sellable', 'damaged'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_returns_order ON returns (order_id);
+CREATE INDEX IF NOT EXISTS idx_returns_user ON returns (user_id);
+CREATE INDEX IF NOT EXISTS idx_returns_status ON returns (status);
+
+CREATE TABLE IF NOT EXISTS return_items (
+    id                 SERIAL PRIMARY KEY,
+    return_id          INTEGER        NOT NULL REFERENCES returns(id) ON DELETE CASCADE,
+    order_item_id      INTEGER        NOT NULL REFERENCES order_items(id) ON DELETE CASCADE,
+    quantity           INTEGER        NOT NULL,
+    unit_refund_amount NUMERIC(10, 2) NOT NULL,
+
+    CONSTRAINT chk_return_items_qty_pos CHECK (quantity > 0),
+    CONSTRAINT chk_return_items_unit_refund CHECK (unit_refund_amount >= 0)
+);
+
+CREATE INDEX IF NOT EXISTS idx_return_items_return ON return_items (return_id);
+CREATE INDEX IF NOT EXISTS idx_return_items_order_item ON return_items (order_item_id);
 
 -- ----------------------------------------------------------------------------
 -- 11. REVIEWS — Customer ratings & reviews (M:N unique per user + product)
@@ -586,7 +749,8 @@ DECLARE
 BEGIN
     FOREACH tbl IN ARRAY ARRAY[
         'users', 'addresses', 'categories', 'products', 'product_variants',
-        'carts', 'cart_items', 'orders', 'payments', 'reviews', 'store_settings',
+        'coupons', 'carts', 'cart_items', 'orders', 'payments', 'shipments', 'returns',
+        'reviews', 'store_settings',
         'inventory_locations', 'inventory_levels', 'stock_reservations',
         'suppliers', 'purchase_orders', 'purchase_order_items'
     ]

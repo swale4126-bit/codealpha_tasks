@@ -7,6 +7,7 @@ import Breadcrumbs from '../../components/common/Breadcrumbs.jsx';
 import Button from '../../components/common/Button.jsx';
 import ConfirmDialog from '../../components/common/ConfirmDialog.jsx';
 import CartItemRow from '../../components/cart/CartItemRow.jsx';
+import PromoCodeBox from '../../components/cart/PromoCodeBox.jsx';
 import { EmptyState } from '../../components/common/StateBlocks.jsx';
 
 export default function CartPage() {
@@ -148,6 +149,14 @@ export default function CartPage() {
                   {formatMoney(cart.subtotal)}
                 </span>
               </div>
+              {Number(cart.discountAmount || 0) > 0 && (
+                <div className="flex justify-between text-emerald-700">
+                  <span>Promo ({cart.coupon?.code || 'DISCOUNT'})</span>
+                  <span className="font-semibold tabular-nums">
+                    -{formatMoney(cart.discountAmount)}
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between text-slate-600">
                 <span>Estimated Shipping</span>
                 <span className="font-semibold tabular-nums">
@@ -171,6 +180,8 @@ export default function CartPage() {
                 </span>
               </div>
             </div>
+
+            <PromoCodeBox />
 
             <Button size="lg" onClick={() => navigate('/checkout')} className="w-full">
               Proceed to Checkout

@@ -5,46 +5,95 @@ import useSettings from '../hooks/useSettings.js';
 import useToast from '../hooks/useToast.js';
 import {
   addCartItemRequest,
+  applyCouponRequest,
   clearCartRequest,
   getCartRequest,
   mergeCartRequest,
+  previewCouponRequest,
   removeCartItemRequest,
+  removeCouponRequest,
   updateCartItemRequest,
 } from '../services/cartService.js';
 import { extractApiError } from '../utils/formatters.js';
 
 const GUEST_CART_KEY = 'koramarket_guest_cart';
+const GUEST_COUPON_KEY = 'koramarket_guest_coupon';
 
 function getGuestItemKey(productId, variantId = null) {
   return `${productId}::${variantId || 'base'}`;
 }
 
-function computeTotals(items, settings) {
+function loadGuestCoupon() {
+  try {
+    const raw = localStorage.getItem(GUEST_COUPON_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function computeTotals(items, settings, guestCoupon = null) {
   const itemCount = items.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
   const subtotal = Number(
     items
       .reduce((sum, item) => sum + Number(item.price || 0) * Number(item.quantity || 0), 0)
       .toFixed(2)
   );
+
+  let discountAmount = 0;
+  let freeShippingOverride = false;
+  let couponMessage = null;
+  const activeCoupon = itemCount > 0 ? guestCoupon : null;
+
+  if (activeCoupon) {
+    const minReq = Number(activeCoupon.minOrderAmount || 0);
+    if (subtotal < minReq) {
+      couponMessage = `Code "${activeCoupon.code}" requires a minimum order subtotal of ${minReq.toFixed(2)}.`;
+    } else if (activeCoupon.discountType === 'percentage') {
+      let disc = (subtotal * Number(activeCoupon.discountValue || 0)) / 100;
+      if (activeCoupon.maxDiscountAmount != null) {
+        disc = Math.min(disc, Number(activeCoupon.maxDiscountAmount));
+      }
+      discountAmount = Math.min(Number(disc.toFixed(2)), subtotal);
+    } else if (activeCoupon.discountType === 'fixed_amount') {
+      discountAmount = Math.min(Number(Number(activeCoupon.discountValue || 0).toFixed(2)), subtotal);
+    } else if (activeCoupon.discountType === 'free_shipping') {
+      freeShippingOverride = true;
+    }
+  }
+
+  const discountedSubtotal = Math.max(Number((subtotal - discountAmount).toFixed(2)), 0);
   const freeThreshold = Number(settings?.freeShippingThreshold ?? 100);
   const stdShippingFee = Number(settings?.standardShippingFee ?? 9.99);
   const taxRate = Number(settings?.taxRate ?? 0.08);
   const taxInclusive = Boolean(settings?.taxInclusive);
 
-  const qualifiesFree = subtotal === 0 || (freeThreshold > 0 && subtotal >= freeThreshold);
+  const qualifiesFree =
+    subtotal === 0 ||
+    freeShippingOverride ||
+    (freeThreshold > 0 && discountedSubtotal >= freeThreshold);
   const shippingFee = qualifiesFree ? 0 : stdShippingFee;
 
   let taxAmount = 0;
   let totalAmount = 0;
   if (taxInclusive) {
-    taxAmount = Number((subtotal - subtotal / (1 + taxRate)).toFixed(2));
-    totalAmount = Number((subtotal + shippingFee).toFixed(2));
+    taxAmount = Number((discountedSubtotal - discountedSubtotal / (1 + taxRate)).toFixed(2));
+    totalAmount = Number((discountedSubtotal + shippingFee).toFixed(2));
   } else {
-    taxAmount = Number((subtotal * taxRate).toFixed(2));
-    totalAmount = Number((subtotal + shippingFee + taxAmount).toFixed(2));
+    taxAmount = Number((discountedSubtotal * taxRate).toFixed(2));
+    totalAmount = Number((discountedSubtotal + shippingFee + taxAmount).toFixed(2));
   }
 
-  return { itemCount, subtotal, shippingFee, taxAmount, totalAmount };
+  return {
+    itemCount,
+    subtotal,
+    discountAmount,
+    coupon: activeCoupon,
+    couponMessage,
+    shippingFee,
+    taxAmount,
+    totalAmount,
+  };
 }
 
 function loadGuestItems() {
@@ -65,7 +114,7 @@ export function CartProvider({ children }) {
 
   const [cart, setCart] = useState(() => {
     const items = loadGuestItems();
-    return { items, ...computeTotals(items, settings) };
+    return { items, ...computeTotals(items, settings, loadGuestCoupon()) };
   });
   const [loading, setLoading] = useState(false);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
@@ -77,7 +126,7 @@ export function CartProvider({ children }) {
   useEffect(() => {
     if (!authLoading && !isAuthenticated) {
       const items = loadGuestItems();
-      setCart({ items, ...computeTotals(items, settings) });
+      setCart({ items, ...computeTotals(items, settings, loadGuestCoupon()) });
     }
   }, [authLoading, isAuthenticated, settings]);
 
@@ -87,21 +136,30 @@ export function CartProvider({ children }) {
 
     if (!isAuthenticated) {
       const items = loadGuestItems();
-      setCart({ items, ...computeTotals(items, settings) });
+      setCart({ items, ...computeTotals(items, settings, loadGuestCoupon()) });
       return;
     }
 
     setLoading(true);
     try {
       const guestItems = loadGuestItems();
+      const guestCoupon = loadGuestCoupon();
       if (guestItems.length > 0) {
         const payload = guestItems.map((i) => ({
           productId: i.productId,
           variantId: i.variantId || null,
           quantity: i.quantity,
         }));
-        const merged = await mergeCartRequest(payload);
+        let merged = await mergeCartRequest(payload);
         localStorage.removeItem(GUEST_CART_KEY);
+        if (guestCoupon?.code) {
+          try {
+            merged = await applyCouponRequest(guestCoupon.code);
+          } catch {
+            // Ignore expired or ineligible guest coupon after merge
+          }
+          localStorage.removeItem(GUEST_COUPON_KEY);
+        }
         setCart(merged);
         toast.info('Your guest items have been added to your account cart.');
       } else {
@@ -212,7 +270,10 @@ export function CartProvider({ children }) {
         ];
       }
 
-      const nextCart = { items: updatedItems, ...computeTotals(updatedItems, settings) };
+      const nextCart = {
+        items: updatedItems,
+        ...computeTotals(updatedItems, settings, loadGuestCoupon()),
+      };
       localStorage.setItem(GUEST_CART_KEY, JSON.stringify(updatedItems));
       setCart(nextCart);
       toast.success(`Added ${itemTitle} to cart.`);
@@ -251,7 +312,10 @@ export function CartProvider({ children }) {
         return i;
       });
 
-      const nextCart = { items: updatedItems, ...computeTotals(updatedItems, settings) };
+      const nextCart = {
+        items: updatedItems,
+        ...computeTotals(updatedItems, settings, loadGuestCoupon()),
+      };
       localStorage.setItem(GUEST_CART_KEY, JSON.stringify(updatedItems));
       setCart(nextCart);
     },
@@ -279,7 +343,10 @@ export function CartProvider({ children }) {
       const updatedItems = currentItems.filter(
         (i) => getGuestItemKey(i.productId, i.variantId || null) !== targetKey
       );
-      const nextCart = { items: updatedItems, ...computeTotals(updatedItems, settings) };
+      const nextCart = {
+        items: updatedItems,
+        ...computeTotals(updatedItems, settings, loadGuestCoupon()),
+      };
       localStorage.setItem(GUEST_CART_KEY, JSON.stringify(updatedItems));
       setCart(nextCart);
       toast.info(`Removed ${item.name} from cart.`);
@@ -303,8 +370,77 @@ export function CartProvider({ children }) {
     }
 
     localStorage.removeItem(GUEST_CART_KEY);
-    setCart({ items: [], ...computeTotals([], settings) });
+    localStorage.removeItem(GUEST_COUPON_KEY);
+    setCart({ items: [], ...computeTotals([], settings, null) });
     toast.info('Cart cleared.');
+  }, [isAuthenticated, settings, toast]);
+
+  const applyCoupon = useCallback(
+    async (rawCode) => {
+      const code = String(rawCode || '').trim().toUpperCase();
+      if (!code) return false;
+
+      if (isAuthenticated) {
+        setLoading(true);
+        try {
+          const updated = await applyCouponRequest(code);
+          setCart(updated);
+          toast.success(`Promo code "${updated.coupon?.code || code}" applied.`);
+          return true;
+        } catch (err) {
+          toast.error(extractApiError(err, 'Promo code could not be applied.'));
+          return false;
+        } finally {
+          setLoading(false);
+        }
+      }
+
+      const items = loadGuestItems();
+      const subtotal = items.reduce(
+        (sum, i) => sum + Number(i.price || 0) * Number(i.quantity || 0),
+        0
+      );
+      if (items.length === 0) {
+        toast.error('Add items to your cart before applying a promo code.');
+        return false;
+      }
+
+      setLoading(true);
+      try {
+        const preview = await previewCouponRequest(code, subtotal);
+        localStorage.setItem(GUEST_COUPON_KEY, JSON.stringify(preview.coupon));
+        setCart({ items, ...computeTotals(items, settings, preview.coupon) });
+        toast.success(`Promo code "${preview.coupon.code}" applied.`);
+        return true;
+      } catch (err) {
+        toast.error(extractApiError(err, 'Promo code could not be applied.'));
+        return false;
+      } finally {
+        setLoading(false);
+      }
+    },
+    [isAuthenticated, settings, toast]
+  );
+
+  const removeCoupon = useCallback(async () => {
+    if (isAuthenticated) {
+      setLoading(true);
+      try {
+        const updated = await removeCouponRequest();
+        setCart(updated);
+        toast.info('Promo code removed.');
+      } catch (err) {
+        toast.error(extractApiError(err, 'Could not remove promo code.'));
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
+    const items = loadGuestItems();
+    localStorage.removeItem(GUEST_COUPON_KEY);
+    setCart({ items, ...computeTotals(items, settings, null) });
+    toast.info('Promo code removed.');
   }, [isAuthenticated, settings, toast]);
 
   const value = useMemo(
@@ -318,6 +454,8 @@ export function CartProvider({ children }) {
       updateQuantity,
       removeItem,
       clearCart,
+      applyCoupon,
+      removeCoupon,
       refreshCart,
     }),
     [
@@ -330,6 +468,8 @@ export function CartProvider({ children }) {
       updateQuantity,
       removeItem,
       clearCart,
+      applyCoupon,
+      removeCoupon,
       refreshCart,
     ]
   );
