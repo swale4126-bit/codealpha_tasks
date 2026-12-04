@@ -5,7 +5,7 @@ import CartDrawer from '../components/cart/CartDrawer.jsx';
 
 export default function StorefrontLayout() {
   return (
-    <div className="flex min-h-screen flex-col bg-stone-50 text-slate-900">
+    <div className="flex min-h-screen flex-col overflow-x-clip bg-stone-50 text-slate-900">
       <Navbar />
       <main className="flex-1">
         <Outlet />
