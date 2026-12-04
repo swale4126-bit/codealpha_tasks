@@ -1,5 +1,6 @@
 import { query, withTransaction } from '../config/db.js';
 import { calculateTotals, getOrCreateCartId } from './cartModel.js';
+import { getStoreSettings } from './settingsModel.js';
 import AppError from '../utils/AppError.js';
 
 function mapOrderItem(row) {
@@ -51,10 +52,11 @@ function mapOrder(row, items = [], payment = null) {
   };
 }
 
-export function generateOrderNumber() {
+export function generateOrderNumber(prefix = 'KM') {
+  const cleanPrefix = String(prefix || 'KM').toUpperCase().replace(/[^A-Z0-9]/g, '') || 'KM';
   const year = new Date().getFullYear();
   const rand = Math.floor(100000 + Math.random() * 900000);
-  return `KM-${year}-${rand}`;
+  return `${cleanPrefix}-${year}-${rand}`;
 }
 
 export async function createOrderFromCart({
@@ -64,6 +66,15 @@ export async function createOrderFromCart({
   notes = null,
 }) {
   return withTransaction(async (client) => {
+    const settings = await getStoreSettings('default', client);
+
+    if (paymentMethod === 'cash_on_delivery' && !settings.enableCod) {
+      throw new AppError(400, 'Cash on Delivery is currently disabled in store settings.');
+    }
+    if (paymentMethod === 'simulated_card' && !settings.enableSimulatedCard) {
+      throw new AppError(400, 'Simulated Demo Card payment is currently disabled in store settings.');
+    }
+
     // 1. Fetch user's cart with row lock on cart items
     const cartId = await getOrCreateCartId(userId, client);
     const cartItemsRes = await client.query(
@@ -133,9 +144,9 @@ export async function createOrderFromCart({
       });
     }
 
-    // 3. Compute immutable order totals
-    const { subtotal, shippingFee, taxAmount, totalAmount } = calculateTotals(rawSubtotal);
-    const orderNumber = generateOrderNumber();
+    // 3. Compute immutable order totals using authoritative store settings
+    const { subtotal, shippingFee, taxAmount, totalAmount } = calculateTotals(rawSubtotal, settings);
+    const orderNumber = generateOrderNumber(settings.orderNumberPrefix);
 
     // 4. Insert order header record
     const orderRes = await client.query(

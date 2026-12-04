@@ -11,10 +11,10 @@ import {
   XCircle,
 } from 'lucide-react';
 import { cancelOrderRequest, getOrderByIdRequest } from '../../services/orderService.js';
+import useSettings from '../../hooks/useSettings.js';
 import useToast from '../../hooks/useToast.js';
 import {
   extractApiError,
-  formatCurrency,
   formatDate,
   getPaymentStatusMeta,
 } from '../../utils/formatters.js';
@@ -36,6 +36,7 @@ const TIMELINE_STEPS = [
 
 export default function OrderDetailPage() {
   const { id } = useParams();
+  const { formatMoney } = useSettings();
   const toast = useToast();
 
   const [order, setOrder] = useState(null);
@@ -225,12 +226,12 @@ export default function OrderDetailPage() {
                       </h3>
                       <p className="font-mono text-xs text-slate-400">SKU: {item.sku}</p>
                       <p className="mt-0.5 text-xs tabular-nums text-slate-500">
-                        {item.quantity} &times; {formatCurrency(item.unitPrice)}
+                        {item.quantity} &times; {formatMoney(item.unitPrice)}
                       </p>
                     </div>
                   </div>
                   <span className="shrink-0 font-display text-sm font-bold tabular-nums text-slate-900">
-                    {formatCurrency(item.lineTotal)}
+                    {formatMoney(item.lineTotal)}
                   </span>
                 </div>
               ))}
@@ -241,25 +242,25 @@ export default function OrderDetailPage() {
               <div className="flex justify-between">
                 <span>Subtotal</span>
                 <span className="font-semibold tabular-nums text-slate-900">
-                  {formatCurrency(order.subtotal)}
+                  {formatMoney(order.subtotal)}
                 </span>
               </div>
               <div className="flex justify-between">
                 <span>Shipping</span>
                 <span className="font-semibold tabular-nums">
-                  {order.shippingFee === 0 ? 'FREE' : formatCurrency(order.shippingFee)}
+                  {order.shippingFee === 0 ? 'FREE' : formatMoney(order.shippingFee)}
                 </span>
               </div>
               <div className="flex justify-between">
-                <span>Tax (8%)</span>
+                <span>Tax</span>
                 <span className="font-semibold tabular-nums text-slate-900">
-                  {formatCurrency(order.taxAmount)}
+                  {formatMoney(order.taxAmount)}
                 </span>
               </div>
               <div className="flex justify-between border-t border-stone-100 pt-2.5 text-base font-bold text-slate-900">
                 <span>Total Amount</span>
                 <span className="font-display text-lg font-extrabold tabular-nums text-slate-900">
-                  {formatCurrency(order.totalAmount)}
+                  {formatMoney(order.totalAmount)}
                 </span>
               </div>
             </div>

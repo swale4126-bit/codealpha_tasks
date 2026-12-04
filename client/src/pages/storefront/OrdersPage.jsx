@@ -2,9 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronRight, Package } from 'lucide-react';
 import { getMyOrdersRequest } from '../../services/orderService.js';
+import useSettings from '../../hooks/useSettings.js';
 import {
   extractApiError,
-  formatCurrency,
   formatDate,
   getPaymentStatusMeta,
 } from '../../utils/formatters.js';
@@ -26,6 +26,7 @@ const STATUS_VARIANTS = {
 };
 
 export default function OrdersPage() {
+  const { formatMoney } = useSettings();
   const [orders, setOrders] = useState([]);
   const [meta, setMeta] = useState({ page: 1, limit: 10, total: 0, totalPages: 1 });
   const [statusFilter, setStatusFilter] = useState('');
@@ -181,7 +182,7 @@ export default function OrdersPage() {
                         <div className="text-right">
                           <span className="text-xs text-slate-500">Total</span>
                           <p className="font-display text-base font-bold tabular-nums text-slate-900">
-                            {formatCurrency(order.totalAmount)}
+                            {formatMoney(order.totalAmount)}
                           </p>
                         </div>
 

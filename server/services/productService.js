@@ -1,6 +1,7 @@
 import AppError from '../utils/AppError.js';
 import slugify from '../utils/slugify.js';
 import { findCategoryById } from '../models/categoryModel.js';
+import { getStoreSettings } from '../models/settingsModel.js';
 import {
   createProductWithImages,
   deleteProductSafely,
@@ -39,8 +40,15 @@ export async function addProduct(payload) {
   }
 
   const slug = `${baseSlug}-${slugify(payload.sku)}`;
+  let resolvedLowStockThreshold = payload.lowStockThreshold;
+  if (resolvedLowStockThreshold === undefined) {
+    const settings = await getStoreSettings('default');
+    resolvedLowStockThreshold = settings.lowStockDefaultThreshold;
+  }
+
   return createProductWithImages({
     ...payload,
+    lowStockThreshold: resolvedLowStockThreshold,
     slug,
   });
 }

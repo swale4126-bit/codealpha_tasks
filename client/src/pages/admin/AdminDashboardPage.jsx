@@ -19,10 +19,10 @@ import {
   getAdminSalesSummary,
   updateAdminProductInventory,
 } from '../../services/adminService.js';
+import useSettings from '../../hooks/useSettings.js';
 import useToast from '../../hooks/useToast.js';
 import {
   extractApiError,
-  formatCurrency,
   formatDate,
   getPaymentStatusMeta,
 } from '../../utils/formatters.js';
@@ -33,6 +33,7 @@ import { ErrorState, LoadingSpinner } from '../../components/common/StateBlocks.
 
 export default function AdminDashboardPage() {
   const toast = useToast();
+  const { formatMoney } = useSettings();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [dashboard, setDashboard] = useState(null);
@@ -124,7 +125,7 @@ export default function AdminDashboardPage() {
             </div>
           </div>
           <p className="mt-2.5 font-display text-2xl font-black tabular-nums text-slate-900">
-            {formatCurrency(kpis.grossRevenue)}
+            {formatMoney(kpis.grossRevenue)}
           </p>
           <p className="mt-1 flex items-center gap-1 text-[11px] font-medium text-emerald-700">
             <TrendingUp className="h-3 w-3" aria-hidden="true" />
@@ -249,7 +250,7 @@ export default function AdminDashboardPage() {
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-semibold text-slate-800">{cat.name}</span>
                         <span className="font-display font-bold tabular-nums text-slate-900">
-                          {formatCurrency(cat.revenue)}
+                          {formatMoney(cat.revenue)}
                         </span>
                       </div>
                       <div className="h-2 w-full overflow-hidden rounded-full bg-stone-100">
@@ -291,7 +292,7 @@ export default function AdminDashboardPage() {
                       </p>
                     </div>
                     <span className="shrink-0 font-display text-xs font-bold tabular-nums text-slate-900">
-                      {formatCurrency(p.totalRevenue)}
+                      {formatMoney(p.totalRevenue)}
                     </span>
                   </div>
                 ))
@@ -353,7 +354,7 @@ export default function AdminDashboardPage() {
                     </div>
                     <div className="shrink-0 text-right">
                       <p className="font-display text-xs font-bold tabular-nums text-slate-900">
-                        {formatCurrency(ord.totalAmount)}
+                        {formatMoney(ord.totalAmount)}
                       </p>
                       <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                         {paymentMeta.label}

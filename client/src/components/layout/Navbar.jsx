@@ -13,11 +13,13 @@ import {
 } from 'lucide-react';
 import useAuth from '../../hooks/useAuth.js';
 import useCart from '../../hooks/useCart.js';
+import useSettings from '../../hooks/useSettings.js';
 import useToast from '../../hooks/useToast.js';
 
 export default function Navbar({ cartCount, onOpenCart }) {
   const { user, isAuthenticated, isAdmin, logout } = useAuth();
   const { cart, openDrawer } = useCart();
+  const { settings } = useSettings();
   const toast = useToast();
   const navigate = useNavigate();
   const location = useLocation();
@@ -60,18 +62,12 @@ export default function Navbar({ cartCount, onOpenCart }) {
 
   return (
     <header className="sticky top-0 z-40 border-b border-stone-200 bg-white/95 backdrop-blur-md">
-      {/* Compact Storefront Policy Announcement Bar */}
-      <div className="bg-brand-700 px-4 py-1.5 text-center text-xs font-medium text-white">
-        <span className="inline-flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5">
-          <span>Free standard shipping on orders over $100</span>
-          <span aria-hidden="true" className="hidden text-brand-100/70 sm:inline">
-            &middot;
-          </span>
-          <span className="hidden text-brand-50/90 sm:inline">
-            Demo Store: Cash on Delivery &amp; Simulated Card Checkout
-          </span>
-        </span>
-      </div>
+      {/* Configurable Storefront Policy Announcement Bar */}
+      {settings.announcementEnabled && settings.announcementText && (
+        <div className="bg-brand-700 px-4 py-1.5 text-center text-xs font-medium text-white">
+          <span>{settings.announcementText}</span>
+        </div>
+      )}
 
       {/* Primary Header Row */}
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-2 px-4 sm:gap-3 sm:px-6 lg:gap-5 lg:px-8">
@@ -80,11 +76,19 @@ export default function Navbar({ cartCount, onOpenCart }) {
           to="/"
           className="flex shrink-0 items-center gap-2 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 sm:gap-2.5"
         >
-          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-brand-500 text-white shadow-xs sm:h-9 sm:w-9">
-            <ShoppingBag className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
-          </div>
+          {settings.logoUrl ? (
+            <img
+              src={settings.logoUrl}
+              alt={settings.storeName}
+              className="h-8 w-8 rounded-xl object-cover sm:h-9 sm:w-9"
+            />
+          ) : (
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-brand-500 text-white shadow-xs sm:h-9 sm:w-9">
+              <ShoppingBag className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
+            </div>
+          )}
           <span className="font-display text-lg font-bold tracking-tight text-slate-900 sm:text-xl">
-            Kora<span className="text-brand-500">Market</span>
+            {settings.storeName}
           </span>
         </Link>
 

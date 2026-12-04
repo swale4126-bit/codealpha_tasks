@@ -1,27 +1,48 @@
 import { Link } from 'react-router-dom';
 import { ShieldCheck, ShoppingBag } from 'lucide-react';
+import useSettings from '../../hooks/useSettings.js';
 
 export default function Footer() {
+  const { settings, formatMoney, taxPercentLabel } = useSettings();
+  const hasFreeThreshold = Number(settings.freeShippingThreshold) > 0;
+
   return (
     <footer className="border-t border-stone-200 bg-white">
       <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 gap-8 sm:grid-cols-2 lg:grid-cols-12">
           <div className="sm:col-span-2 lg:col-span-5">
             <Link to="/" className="inline-flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-500 text-white">
-                <ShoppingBag className="h-5 w-5" aria-hidden="true" />
-              </div>
+              {settings.logoUrl ? (
+                <img
+                  src={settings.logoUrl}
+                  alt={settings.storeName}
+                  className="h-9 w-9 rounded-xl object-cover"
+                />
+              ) : (
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-500 text-white">
+                  <ShoppingBag className="h-5 w-5" aria-hidden="true" />
+                </div>
+              )}
               <span className="font-display text-xl font-bold tracking-tight text-slate-900">
-                Kora<span className="text-brand-500">Market</span>
+                {settings.storeName}
               </span>
             </Link>
             <p className="mt-3 max-w-md text-sm leading-relaxed text-slate-600">
-              Thoughtfully curated electronics, ergonomic workspace tools, minimalist home goods,
-              and everyday essentials—built with transparent pricing and dependable order tracking.
+              {settings.storeDescription}
+            </p>
+            <p className="mt-2 text-xs text-slate-500">
+              {settings.supportEmail} &middot; {settings.supportPhone}
             </p>
             <div className="mt-4 inline-flex items-center gap-2 rounded-lg border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-medium text-slate-600">
               <ShieldCheck className="h-4 w-4 shrink-0 text-brand-600" aria-hidden="true" />
-              <span>Demo Mode: Cash on Delivery &amp; Simulated Test Card only</span>
+              <span>
+                {[
+                  settings.enableCod && 'Cash on Delivery',
+                  settings.enableSimulatedCard && 'Simulated Test Card',
+                ]
+                  .filter(Boolean)
+                  .join(' & ')}
+              </span>
             </div>
           </div>
 
@@ -99,19 +120,28 @@ export default function Footer() {
 
           <div className="lg:col-span-2">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900">
-              Store Details
+              Store Rules
             </h3>
             <ul className="mt-3 space-y-2 text-xs leading-relaxed text-slate-600">
-              <li>Free Shipping: Orders $100+</li>
-              <li>Standard Shipping: $9.99</li>
-              <li>Estimated Sales Tax: 8%</li>
-              <li>Orders cancelable while Pending or Confirmed</li>
+              {hasFreeThreshold && (
+                <li>Free Shipping: {formatMoney(settings.freeShippingThreshold)}+</li>
+              )}
+              <li>
+                Standard Shipping:{' '}
+                {Number(settings.standardShippingFee) === 0
+                  ? 'Free'
+                  : formatMoney(settings.standardShippingFee)}
+              </li>
+              <li>Configured Tax: {taxPercentLabel}</li>
+              <li>Currency: {settings.currencyCode}</li>
             </ul>
           </div>
         </div>
 
         <div className="mt-8 flex flex-col items-center justify-between gap-2 border-t border-stone-200 pt-6 text-xs text-slate-500 sm:flex-row">
-          <p>&copy; {new Date().getFullYear()} KoraMarket. Full-Stack Retail Storefront.</p>
+          <p>
+            &copy; {new Date().getFullYear()} {settings.storeName}. Full-Stack Retail Storefront.
+          </p>
           <p>React 19 &middot; Express 5 &middot; PostgreSQL 16</p>
         </div>
       </div>

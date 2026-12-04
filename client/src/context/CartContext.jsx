@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CartContext } from './contexts.js';
 import useAuth from '../hooks/useAuth.js';
+import useSettings from '../hooks/useSettings.js';
 import useToast from '../hooks/useToast.js';
 import {
   addCartItemRequest,
@@ -13,58 +14,84 @@ import {
 import { extractApiError } from '../utils/formatters.js';
 
 const GUEST_CART_KEY = 'koramarket_guest_cart';
-const FREE_SHIPPING_THRESHOLD = 100;
-const STANDARD_SHIPPING_FEE = 9.99;
-const TAX_RATE = 0.08;
 
-function computeTotals(items) {
+function computeTotals(items, settings) {
   const itemCount = items.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
   const subtotal = Number(
-    items.reduce((sum, item) => sum + Number(item.price || 0) * Number(item.quantity || 0), 0).toFixed(2)
+    items
+      .reduce((sum, item) => sum + Number(item.price || 0) * Number(item.quantity || 0), 0)
+      .toFixed(2)
   );
-  const shippingFee = subtotal === 0 || subtotal >= FREE_SHIPPING_THRESHOLD ? 0 : STANDARD_SHIPPING_FEE;
-  const taxAmount = Number((subtotal * TAX_RATE).toFixed(2));
-  const totalAmount = Number((subtotal + shippingFee + taxAmount).toFixed(2));
+  const freeThreshold = Number(settings?.freeShippingThreshold ?? 100);
+  const stdShippingFee = Number(settings?.standardShippingFee ?? 9.99);
+  const taxRate = Number(settings?.taxRate ?? 0.08);
+  const taxInclusive = Boolean(settings?.taxInclusive);
+
+  const qualifiesFree = subtotal === 0 || (freeThreshold > 0 && subtotal >= freeThreshold);
+  const shippingFee = qualifiesFree ? 0 : stdShippingFee;
+
+  let taxAmount = 0;
+  let totalAmount = 0;
+  if (taxInclusive) {
+    taxAmount = Number((subtotal - subtotal / (1 + taxRate)).toFixed(2));
+    totalAmount = Number((subtotal + shippingFee).toFixed(2));
+  } else {
+    taxAmount = Number((subtotal * taxRate).toFixed(2));
+    totalAmount = Number((subtotal + shippingFee + taxAmount).toFixed(2));
+  }
+
   return { itemCount, subtotal, shippingFee, taxAmount, totalAmount };
 }
 
-function loadGuestCart() {
+function loadGuestItems() {
   try {
     const raw = localStorage.getItem(GUEST_CART_KEY);
-    if (!raw) return { items: [], ...computeTotals([]) };
+    if (!raw) return [];
     const items = JSON.parse(raw);
-    if (!Array.isArray(items)) return { items: [], ...computeTotals([]) };
-    return { items, ...computeTotals(items) };
+    return Array.isArray(items) ? items : [];
   } catch {
-    return { items: [], ...computeTotals([]) };
+    return [];
   }
 }
 
 export function CartProvider({ children }) {
   const { isAuthenticated, loading: authLoading } = useAuth();
+  const { settings } = useSettings();
   const toast = useToast();
 
-  const [cart, setCart] = useState(() => loadGuestCart());
+  const [cart, setCart] = useState(() => {
+    const items = loadGuestItems();
+    return { items, ...computeTotals(items, settings) };
+  });
   const [loading, setLoading] = useState(false);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
 
   const openDrawer = useCallback(() => setIsDrawerOpen(true), []);
   const closeDrawer = useCallback(() => setIsDrawerOpen(false), []);
 
+  // Recompute guest totals automatically when store settings load/update
+  useEffect(() => {
+    if (!authLoading && !isAuthenticated) {
+      const items = loadGuestItems();
+      setCart({ items, ...computeTotals(items, settings) });
+    }
+  }, [authLoading, isAuthenticated, settings]);
+
   // Fetch or merge cart on auth change
   const refreshCart = useCallback(async () => {
     if (authLoading) return;
 
     if (!isAuthenticated) {
-      setCart(loadGuestCart());
+      const items = loadGuestItems();
+      setCart({ items, ...computeTotals(items, settings) });
       return;
     }
 
     setLoading(true);
     try {
-      const guestCart = loadGuestCart();
-      if (guestCart.items.length > 0) {
-        const payload = guestCart.items.map((i) => ({
+      const guestItems = loadGuestItems();
+      if (guestItems.length > 0) {
+        const payload = guestItems.map((i) => ({
           productId: i.productId,
           quantity: i.quantity,
         }));
@@ -81,7 +108,7 @@ export function CartProvider({ children }) {
     } finally {
       setLoading(false);
     }
-  }, [isAuthenticated, authLoading, toast]);
+  }, [isAuthenticated, authLoading, settings, toast]);
 
   useEffect(() => {
     refreshCart();
@@ -109,18 +136,23 @@ export function CartProvider({ children }) {
         return;
       }
 
+      if (!settings.allowGuestCart) {
+        toast.info('Please sign in to add items to your cart.');
+        return;
+      }
+
       // Guest cart mode
-      const current = loadGuestCart();
-      const existingIdx = current.items.findIndex((i) => i.productId === product.id);
+      const currentItems = loadGuestItems();
+      const existingIdx = currentItems.findIndex((i) => i.productId === product.id);
       let updatedItems = [];
 
       if (existingIdx >= 0) {
-        const nextQty = current.items[existingIdx].quantity + requestedQty;
+        const nextQty = currentItems[existingIdx].quantity + requestedQty;
         if (product.stockQuantity && nextQty > product.stockQuantity) {
           toast.error(`Only ${product.stockQuantity} available in stock.`);
           return;
         }
-        updatedItems = [...current.items];
+        updatedItems = [...currentItems];
         updatedItems[existingIdx] = {
           ...updatedItems[existingIdx],
           quantity: nextQty,
@@ -132,7 +164,7 @@ export function CartProvider({ children }) {
           return;
         }
         updatedItems = [
-          ...current.items,
+          ...currentItems,
           {
             itemId: `guest-${product.id}`,
             productId: product.id,
@@ -150,13 +182,13 @@ export function CartProvider({ children }) {
         ];
       }
 
-      const nextCart = { items: updatedItems, ...computeTotals(updatedItems) };
+      const nextCart = { items: updatedItems, ...computeTotals(updatedItems, settings) };
       localStorage.setItem(GUEST_CART_KEY, JSON.stringify(updatedItems));
       setCart(nextCart);
       toast.success(`Added ${product.name} to cart.`);
       openDrawer();
     },
-    [isAuthenticated, openDrawer, toast]
+    [isAuthenticated, settings, openDrawer, toast]
   );
 
   const updateQuantity = useCallback(
@@ -176,9 +208,8 @@ export function CartProvider({ children }) {
         return;
       }
 
-      // Guest mode
-      const current = loadGuestCart();
-      const updatedItems = current.items.map((i) => {
+      const currentItems = loadGuestItems();
+      const updatedItems = currentItems.map((i) => {
         if (i.productId === item.productId) {
           return {
             ...i,
@@ -189,11 +220,11 @@ export function CartProvider({ children }) {
         return i;
       });
 
-      const nextCart = { items: updatedItems, ...computeTotals(updatedItems) };
+      const nextCart = { items: updatedItems, ...computeTotals(updatedItems, settings) };
       localStorage.setItem(GUEST_CART_KEY, JSON.stringify(updatedItems));
       setCart(nextCart);
     },
-    [isAuthenticated, toast]
+    [isAuthenticated, settings, toast]
   );
 
   const removeItem = useCallback(
@@ -212,15 +243,14 @@ export function CartProvider({ children }) {
         return;
       }
 
-      // Guest mode
-      const current = loadGuestCart();
-      const updatedItems = current.items.filter((i) => i.productId !== item.productId);
-      const nextCart = { items: updatedItems, ...computeTotals(updatedItems) };
+      const currentItems = loadGuestItems();
+      const updatedItems = currentItems.filter((i) => i.productId !== item.productId);
+      const nextCart = { items: updatedItems, ...computeTotals(updatedItems, settings) };
       localStorage.setItem(GUEST_CART_KEY, JSON.stringify(updatedItems));
       setCart(nextCart);
       toast.info(`Removed ${item.name} from cart.`);
     },
-    [isAuthenticated, toast]
+    [isAuthenticated, settings, toast]
   );
 
   const clearCart = useCallback(async () => {
@@ -239,9 +269,9 @@ export function CartProvider({ children }) {
     }
 
     localStorage.removeItem(GUEST_CART_KEY);
-    setCart({ items: [], ...computeTotals([]) });
+    setCart({ items: [], ...computeTotals([], settings) });
     toast.info('Cart cleared.');
-  }, [isAuthenticated, toast]);
+  }, [isAuthenticated, settings, toast]);
 
   const value = useMemo(
     () => ({

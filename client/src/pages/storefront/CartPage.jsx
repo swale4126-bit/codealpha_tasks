@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, ShieldCheck, ShoppingBag, Trash2, Truck } from 'lucide-react';
 import useCart from '../../hooks/useCart.js';
-import { formatCurrency } from '../../utils/formatters.js';
+import useSettings from '../../hooks/useSettings.js';
 import Breadcrumbs from '../../components/common/Breadcrumbs.jsx';
 import Button from '../../components/common/Button.jsx';
 import ConfirmDialog from '../../components/common/ConfirmDialog.jsx';
@@ -11,13 +11,19 @@ import { EmptyState } from '../../components/common/StateBlocks.jsx';
 
 export default function CartPage() {
   const { cart, updateQuantity, removeItem, clearCart } = useCart();
+  const { settings, formatMoney, taxPercentLabel } = useSettings();
   const navigate = useNavigate();
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [clearing, setClearing] = useState(false);
 
-  const freeShippingThreshold = 100;
-  const remainingForFree = Math.max(0, freeShippingThreshold - cart.subtotal);
-  const freePct = Math.min(100, Math.round((cart.subtotal / freeShippingThreshold) * 100));
+  const freeShippingThreshold = Number(settings.freeShippingThreshold ?? 100);
+  const hasFreeThreshold = freeShippingThreshold > 0;
+  const remainingForFree = hasFreeThreshold
+    ? Math.max(0, freeShippingThreshold - cart.subtotal)
+    : 0;
+  const freePct = hasFreeThreshold
+    ? Math.min(100, Math.round((cart.subtotal / freeShippingThreshold) * 100))
+    : 0;
 
   const handleClearConfirm = async () => {
     setClearing(true);
@@ -81,26 +87,32 @@ export default function CartPage() {
         {/* Items List */}
         <div className="lg:col-span-8">
           {/* Free Shipping Banner */}
-          <div className="mb-5 rounded-2xl border border-brand-200 bg-brand-50/70 p-4">
-            <div className="flex items-center gap-2 text-xs font-medium text-brand-900">
-              <Truck className="h-4 w-4 shrink-0 text-brand-600" aria-hidden="true" />
-              {remainingForFree > 0 ? (
-                <span>
-                  Add <strong className="font-bold tabular-nums">{formatCurrency(remainingForFree)}</strong> more to unlock Free Standard Shipping!
-                </span>
-              ) : (
-                <span className="font-bold text-emerald-800">
-                  Congratulations! You unlocked Free Standard Shipping on this order.
-                </span>
-              )}
+          {hasFreeThreshold && (
+            <div className="mb-5 rounded-2xl border border-brand-200 bg-brand-50/70 p-4">
+              <div className="flex items-center gap-2 text-xs font-medium text-brand-900">
+                <Truck className="h-4 w-4 shrink-0 text-brand-600" aria-hidden="true" />
+                {remainingForFree > 0 ? (
+                  <span>
+                    Add{' '}
+                    <strong className="font-bold tabular-nums">
+                      {formatMoney(remainingForFree)}
+                    </strong>{' '}
+                    more to unlock Free Standard Shipping!
+                  </span>
+                ) : (
+                  <span className="font-bold text-emerald-800">
+                    Congratulations! You unlocked Free Standard Shipping on this order.
+                  </span>
+                )}
+              </div>
+              <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-brand-100">
+                <div
+                  className="h-full rounded-full bg-brand-500 transition-all duration-300"
+                  style={{ width: `${freePct}%` }}
+                />
+              </div>
             </div>
-            <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-brand-100">
-              <div
-                className="h-full rounded-full bg-brand-500 transition-all duration-300"
-                style={{ width: `${freePct}%` }}
-              />
-            </div>
-          </div>
+          )}
 
           <div className="rounded-2xl border border-stone-200 bg-white px-5 py-2 sm:px-6">
             {cart.items.map((item) => (
@@ -133,7 +145,7 @@ export default function CartPage() {
               <div className="flex justify-between text-slate-600">
                 <span>Subtotal</span>
                 <span className="font-semibold tabular-nums text-slate-900">
-                  {formatCurrency(cart.subtotal)}
+                  {formatMoney(cart.subtotal)}
                 </span>
               </div>
               <div className="flex justify-between text-slate-600">
@@ -142,20 +154,20 @@ export default function CartPage() {
                   {cart.shippingFee === 0 ? (
                     <span className="text-emerald-700">FREE</span>
                   ) : (
-                    formatCurrency(cart.shippingFee)
+                    formatMoney(cart.shippingFee)
                   )}
                 </span>
               </div>
               <div className="flex justify-between text-slate-600">
-                <span>Estimated Tax (8%)</span>
+                <span>Estimated Tax ({taxPercentLabel})</span>
                 <span className="font-semibold tabular-nums text-slate-900">
-                  {formatCurrency(cart.taxAmount)}
+                  {formatMoney(cart.taxAmount)}
                 </span>
               </div>
               <div className="flex justify-between border-t border-stone-200 pt-3 text-base">
                 <span className="font-bold text-slate-900">Total</span>
                 <span className="font-display text-xl font-extrabold tabular-nums text-slate-900">
-                  {formatCurrency(cart.totalAmount)}
+                  {formatMoney(cart.totalAmount)}
                 </span>
               </div>
             </div>
@@ -167,7 +179,14 @@ export default function CartPage() {
 
             <div className="flex items-center justify-center gap-2 border-t border-stone-100 pt-3 text-xs text-slate-500">
               <ShieldCheck className="h-4 w-4 shrink-0 text-brand-600" aria-hidden="true" />
-              Cash on Delivery &amp; Simulated Demo Payment
+              <span>
+                {[
+                  settings.enableCod && 'Cash on Delivery',
+                  settings.enableSimulatedCard && 'Simulated Demo Payment',
+                ]
+                  .filter(Boolean)
+                  .join(' & ')}
+              </span>
             </div>
           </div>
         </div>

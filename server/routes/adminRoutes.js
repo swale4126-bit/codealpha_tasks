@@ -16,6 +16,11 @@ import {
   updateInventoryValidator,
   updateOrderStatusValidator,
 } from '../validators/adminValidator.js';
+import {
+  getAdminSettingsHandler,
+  updateAdminSettingsHandler,
+} from '../controllers/settingsController.js';
+import { updateSettingsValidator } from '../validators/settingsValidator.js';
 
 const router = Router();
 
@@ -24,6 +29,8 @@ router.use(authenticate, authorize('admin'));
 
 router.get('/dashboard', getDashboard);
 router.get('/sales-summary', salesSummaryValidator, getSalesSummary);
+router.get('/settings', getAdminSettingsHandler);
+router.put('/settings', updateSettingsValidator, updateAdminSettingsHandler);
 router.get('/products', getAdminProducts);
 router.get('/orders', getOrders);
 router.patch('/orders/:id/status', updateOrderStatusValidator, updateOrderStatus);

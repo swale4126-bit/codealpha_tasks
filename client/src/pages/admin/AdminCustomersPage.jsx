@@ -3,7 +3,8 @@ import { Mail, Phone, RefreshCw, Search, UserCheck, UserX } from 'lucide-react';
 import { getAdminCustomers, updateAdminCustomerStatus } from '../../services/adminService.js';
 import useToast from '../../hooks/useToast.js';
 import useDebounce from '../../hooks/useDebounce.js';
-import { extractApiError, formatCurrency, formatDate } from '../../utils/formatters.js';
+import useSettings from '../../hooks/useSettings.js';
+import { extractApiError, formatDate } from '../../utils/formatters.js';
 import Badge from '../../components/common/Badge.jsx';
 import Button from '../../components/common/Button.jsx';
 import ConfirmDialog from '../../components/common/ConfirmDialog.jsx';
@@ -13,6 +14,7 @@ import { EmptyState, ErrorState, LoadingSpinner } from '../../components/common/
 
 export default function AdminCustomersPage() {
   const toast = useToast();
+  const { formatMoney } = useSettings();
   const [customers, setCustomers] = useState([]);
   const [meta, setMeta] = useState({ page: 1, limit: 12, total: 0, totalPages: 1 });
   const [loading, setLoading] = useState(true);
@@ -159,7 +161,7 @@ export default function AdminCustomersPage() {
                     </td>
                     <td className="px-4 py-3 tabular-nums font-medium">{c.totalOrders} order(s)</td>
                     <td className="px-4 py-3 font-display font-bold tabular-nums text-slate-900">
-                      {formatCurrency(c.lifetimeSpend)}
+                      {formatMoney(c.lifetimeSpend)}
                     </td>
                     <td className="px-4 py-3">
                       {c.isActive ? (

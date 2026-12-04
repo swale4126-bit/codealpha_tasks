@@ -3,10 +3,11 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Banknote, CreditCard, ShieldCheck, ShoppingBag, User } from 'lucide-react';
 import useAuth from '../../hooks/useAuth.js';
 import useCart from '../../hooks/useCart.js';
+import useSettings from '../../hooks/useSettings.js';
 import useToast from '../../hooks/useToast.js';
 import { getAddresses, createAddress } from '../../services/addressService.js';
 import { createOrderRequest } from '../../services/orderService.js';
-import { extractApiError, formatCurrency } from '../../utils/formatters.js';
+import { extractApiError } from '../../utils/formatters.js';
 import Badge from '../../components/common/Badge.jsx';
 import Breadcrumbs from '../../components/common/Breadcrumbs.jsx';
 import Button from '../../components/common/Button.jsx';
@@ -17,6 +18,7 @@ import { EmptyState, LoadingSpinner } from '../../components/common/StateBlocks.
 export default function CheckoutPage() {
   const { user } = useAuth();
   const { cart, refreshCart } = useCart();
+  const { settings, formatMoney, taxPercentLabel } = useSettings();
   const toast = useToast();
   const navigate = useNavigate();
 
@@ -32,7 +34,7 @@ export default function CheckoutPage() {
     city: '',
     state: '',
     postalCode: '',
-    country: 'United States',
+    country: settings.businessAddress?.country || 'United States',
   });
   const [fieldErrors, setFieldErrors] = useState({});
 
@@ -40,6 +42,13 @@ export default function CheckoutPage() {
   const [notes, setNotes] = useState('');
   const [placingOrder, setPlacingOrder] = useState(false);
   const [loadingInitial, setLoadingInitial] = useState(true);
+
+  const activePaymentMethod =
+    paymentMethod === 'simulated_card' && !settings.enableSimulatedCard
+      ? 'cash_on_delivery'
+      : paymentMethod === 'cash_on_delivery' && !settings.enableCod
+        ? 'simulated_card'
+        : paymentMethod;
 
   useEffect(() => {
     getAddresses()
@@ -138,7 +147,7 @@ export default function CheckoutPage() {
     try {
       const order = await createOrderRequest({
         addressId: finalAddressId || undefined,
-        paymentMethod,
+        paymentMethod: activePaymentMethod,
         notes: notes.trim() || undefined,
       });
 
@@ -166,12 +175,16 @@ export default function CheckoutPage() {
           Checkout
         </h1>
         <p className="mt-1 text-sm text-slate-500">
-          Review your shipping details, choose a payment method, and place your order.
+          Review your shipping details, choose an active payment method, and place your order.
         </p>
       </div>
 
-      <form onSubmit={handlePlaceOrder} noValidate className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-12 lg:gap-8">
-        {/* Left Form: Contact + Shipping + Payment */}
+      <form
+        onSubmit={handlePlaceOrder}
+        noValidate
+        className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-12 lg:gap-8"
+      >
+        {/* Left Form */}
         <div className="space-y-6 lg:col-span-7">
           {/* Contact Information */}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-stone-200 bg-white px-5 py-4">
@@ -184,7 +197,8 @@ export default function CheckoutPage() {
                   Customer Account
                 </p>
                 <p className="text-sm font-bold text-slate-900">
-                  {user?.fullName} <span className="font-normal text-slate-500">&middot; {user?.email}</span>
+                  {user?.fullName}{' '}
+                  <span className="font-normal text-slate-500">&middot; {user?.email}</span>
                 </p>
               </div>
             </div>
@@ -312,7 +326,7 @@ export default function CheckoutPage() {
             )}
           </div>
 
-          {/* 2. Payment Method */}
+          {/* 2. Payment Method (Filtered by Store Settings) */}
           <div className="rounded-2xl border border-stone-200 bg-white p-5 sm:p-6">
             <div className="flex items-center gap-2.5">
               <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand-500 text-xs font-bold text-white">
@@ -322,66 +336,68 @@ export default function CheckoutPage() {
             </div>
 
             <div className="mt-4 space-y-3">
-              {/* Simulated Card */}
-              <label
-                className={`flex cursor-pointer items-start gap-3.5 rounded-xl border p-4 transition-all ${
-                  paymentMethod === 'simulated_card'
-                    ? 'border-brand-500 bg-brand-50/40 ring-2 ring-brand-500/20'
-                    : 'border-stone-200 hover:border-stone-300'
-                }`}
-              >
-                <input
-                  type="radio"
-                  name="paymentMethod"
-                  value="simulated_card"
-                  checked={paymentMethod === 'simulated_card'}
-                  onChange={() => setPaymentMethod('simulated_card')}
-                  className="mt-1 text-brand-600 focus:ring-brand-500"
-                />
-                <div className="flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <CreditCard className="h-4 w-4 text-brand-600" aria-hidden="true" />
-                    <span className="text-sm font-bold text-slate-900">
-                      Simulated Demo Card (Test Mode)
-                    </span>
-                    <Badge variant="brand">Instant Confirmation</Badge>
+              {settings.enableSimulatedCard && (
+                <label
+                  className={`flex cursor-pointer items-start gap-3.5 rounded-xl border p-4 transition-all ${
+                    activePaymentMethod === 'simulated_card'
+                      ? 'border-brand-500 bg-brand-50/40 ring-2 ring-brand-500/20'
+                      : 'border-stone-200 hover:border-stone-300'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="paymentMethod"
+                    value="simulated_card"
+                    checked={activePaymentMethod === 'simulated_card'}
+                    onChange={() => setPaymentMethod('simulated_card')}
+                    className="mt-1 text-brand-600 focus:ring-brand-500"
+                  />
+                  <div className="flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <CreditCard className="h-4 w-4 text-brand-600" aria-hidden="true" />
+                      <span className="text-sm font-bold text-slate-900">
+                        Simulated Demo Card (Test Mode)
+                      </span>
+                      <Badge variant="brand">Instant Confirmation</Badge>
+                    </div>
+                    <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                      Test-mode simulation — no real card is charged. Order advances immediately to{' '}
+                      <strong>confirmed</strong>.
+                    </p>
+                    <div className="mt-2.5 rounded-lg border border-stone-200 bg-white px-3 py-2 font-mono text-xs text-slate-600">
+                      Demo Card: 4242 &bull;&bull;&bull;&bull; &bull;&bull;&bull;&bull; 4242 | Exp: 12/28 | CVV: 789
+                    </div>
                   </div>
-                  <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                    Test-mode simulation — no real card is charged. Order advances immediately to{' '}
-                    <strong>confirmed</strong>.
-                  </p>
-                  <div className="mt-2.5 rounded-lg border border-stone-200 bg-white px-3 py-2 font-mono text-xs text-slate-600">
-                    Demo Card: 4242 &bull;&bull;&bull;&bull; &bull;&bull;&bull;&bull; 4242 | Exp: 12/28 | CVV: 789
-                  </div>
-                </div>
-              </label>
+                </label>
+              )}
 
-              {/* Cash on Delivery */}
-              <label
-                className={`flex cursor-pointer items-start gap-3.5 rounded-xl border p-4 transition-all ${
-                  paymentMethod === 'cash_on_delivery'
-                    ? 'border-brand-500 bg-brand-50/40 ring-2 ring-brand-500/20'
-                    : 'border-stone-200 hover:border-stone-300'
-                }`}
-              >
-                <input
-                  type="radio"
-                  name="paymentMethod"
-                  value="cash_on_delivery"
-                  checked={paymentMethod === 'cash_on_delivery'}
-                  onChange={() => setPaymentMethod('cash_on_delivery')}
-                  className="mt-1 text-brand-600 focus:ring-brand-500"
-                />
-                <div className="flex-1">
-                  <div className="flex items-center gap-2">
-                    <Banknote className="h-4 w-4 text-emerald-600" aria-hidden="true" />
-                    <span className="text-sm font-bold text-slate-900">Cash on Delivery (COD)</span>
+              {settings.enableCod && (
+                <label
+                  className={`flex cursor-pointer items-start gap-3.5 rounded-xl border p-4 transition-all ${
+                    activePaymentMethod === 'cash_on_delivery'
+                      ? 'border-brand-500 bg-brand-50/40 ring-2 ring-brand-500/20'
+                      : 'border-stone-200 hover:border-stone-300'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="paymentMethod"
+                    value="cash_on_delivery"
+                    checked={activePaymentMethod === 'cash_on_delivery'}
+                    onChange={() => setPaymentMethod('cash_on_delivery')}
+                    className="mt-1 text-brand-600 focus:ring-brand-500"
+                  />
+                  <div className="flex-1">
+                    <div className="flex items-center gap-2">
+                      <Banknote className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                      <span className="text-sm font-bold text-slate-900">Cash on Delivery (COD)</span>
+                    </div>
+                    <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                      Pay in cash upon delivery. Order status starts as <strong>pending</strong>.
+                    </p>
                   </div>
-                  <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                    Pay in cash upon delivery. Order status starts as <strong>pending</strong>.
-                  </p>
-                </div>
-              </label>
+                </label>
+              )}
             </div>
           </div>
 
@@ -404,36 +420,30 @@ export default function CheckoutPage() {
           <div className="sticky top-28 space-y-4 rounded-2xl border border-stone-200 bg-white p-5 shadow-xs sm:p-6">
             <h2 className="font-display text-lg font-bold text-slate-900">Order Summary</h2>
 
-            {/* Item list */}
             <div className="max-h-72 divide-y divide-stone-100 overflow-y-auto pr-1">
               {cart.items.map((item) => (
                 <div key={item.itemId || item.productId} className="flex items-center gap-3 py-2.5">
                   <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-stone-200 bg-stone-100">
-                    <SafeImage
-                      src={item.primaryImage}
-                      alt={item.name}
-                      iconSizeClass="h-5 w-5"
-                    />
+                    <SafeImage src={item.primaryImage} alt={item.name} iconSizeClass="h-5 w-5" />
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-xs font-bold text-slate-900">{item.name}</p>
                     <p className="text-xs tabular-nums text-slate-500">
-                      Qty: {item.quantity} &times; {formatCurrency(item.price)}
+                      Qty: {item.quantity} &times; {formatMoney(item.price)}
                     </p>
                   </div>
                   <span className="font-display text-xs font-bold tabular-nums text-slate-900">
-                    {formatCurrency(item.lineTotal || item.price * item.quantity)}
+                    {formatMoney(item.lineTotal || item.price * item.quantity)}
                   </span>
                 </div>
               ))}
             </div>
 
-            {/* Financial Totals */}
             <div className="space-y-2 border-t border-stone-200 pt-3 text-sm">
               <div className="flex justify-between text-slate-600">
                 <span>Subtotal</span>
                 <span className="font-semibold tabular-nums text-slate-900">
-                  {formatCurrency(cart.subtotal)}
+                  {formatMoney(cart.subtotal)}
                 </span>
               </div>
               <div className="flex justify-between text-slate-600">
@@ -442,26 +452,26 @@ export default function CheckoutPage() {
                   {cart.shippingFee === 0 ? (
                     <strong className="font-semibold text-emerald-700">FREE</strong>
                   ) : (
-                    formatCurrency(cart.shippingFee)
+                    formatMoney(cart.shippingFee)
                   )}
                 </span>
               </div>
               <div className="flex justify-between text-slate-600">
-                <span>Tax (8%)</span>
+                <span>Tax ({taxPercentLabel})</span>
                 <span className="font-semibold tabular-nums text-slate-900">
-                  {formatCurrency(cart.taxAmount)}
+                  {formatMoney(cart.taxAmount)}
                 </span>
               </div>
               <div className="flex justify-between border-t border-stone-200 pt-2.5 text-base">
                 <span className="font-bold text-slate-900">Total Due</span>
                 <span className="font-display text-xl font-extrabold tabular-nums text-slate-900">
-                  {formatCurrency(cart.totalAmount)}
+                  {formatMoney(cart.totalAmount)}
                 </span>
               </div>
             </div>
 
             <Button type="submit" size="lg" loading={placingOrder} className="w-full">
-              Place Order &bull; {formatCurrency(cart.totalAmount)}
+              Place Order &bull; {formatMoney(cart.totalAmount)}
             </Button>
 
             <div className="flex items-center justify-center gap-2 pt-1 text-xs text-slate-500">

@@ -5,9 +5,9 @@ import { getAdminOrders, updateAdminOrderStatus } from '../../services/adminServ
 import { getOrderByIdRequest } from '../../services/orderService.js';
 import useToast from '../../hooks/useToast.js';
 import useDebounce from '../../hooks/useDebounce.js';
+import useSettings from '../../hooks/useSettings.js';
 import {
   extractApiError,
-  formatCurrency,
   formatDate,
   getPaymentStatusMeta,
 } from '../../utils/formatters.js';
@@ -32,6 +32,7 @@ const STATUS_OPTIONS = [
 export default function AdminOrdersPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const toast = useToast();
+  const { formatMoney } = useSettings();
 
   const currentStatus = searchParams.get('status') || 'all';
   const currentPage = Math.max(parseInt(searchParams.get('page') || '1', 10) || 1, 1);
@@ -263,7 +264,7 @@ export default function AdminOrdersPage() {
                         {ord.itemCount} item(s)
                       </td>
                       <td className="px-4 py-3 font-display font-bold tabular-nums text-slate-900">
-                        {formatCurrency(ord.totalAmount)}
+                        {formatMoney(ord.totalAmount)}
                       </td>
                       <td className="px-4 py-3">
                         <Badge variant={paymentMeta.variant}>{paymentMeta.label}</Badge>
@@ -446,12 +447,12 @@ export default function AdminOrdersPage() {
                             </p>
                             <p className="font-mono text-[11px] text-slate-400">
                               SKU: {item.sku} &middot; {item.quantity} &times;{' '}
-                              {formatCurrency(item.unitPrice)}
+                              {formatMoney(item.unitPrice)}
                             </p>
                           </div>
                         </div>
                         <span className="font-display font-bold tabular-nums text-slate-900">
-                          {formatCurrency(item.lineTotal)}
+                          {formatMoney(item.lineTotal)}
                         </span>
                       </div>
                     ))}
@@ -465,23 +466,23 @@ export default function AdminOrdersPage() {
               <div className="space-y-1.5 border-t border-stone-200 pt-3">
                 <div className="flex justify-between text-slate-500">
                   <span>Subtotal</span>
-                  <span className="tabular-nums">{formatCurrency(selectedOrder.subtotal)}</span>
+                  <span className="tabular-nums">{formatMoney(selectedOrder.subtotal)}</span>
                 </div>
                 <div className="flex justify-between text-slate-500">
                   <span>Shipping Fee</span>
                   <span className="tabular-nums">
                     {selectedOrder.shippingFee === 0
                       ? 'FREE'
-                      : formatCurrency(selectedOrder.shippingFee)}
+                      : formatMoney(selectedOrder.shippingFee)}
                   </span>
                 </div>
                 <div className="flex justify-between text-slate-500">
-                  <span>Estimated Tax (8%)</span>
-                  <span className="tabular-nums">{formatCurrency(selectedOrder.taxAmount)}</span>
+                  <span>Tax</span>
+                  <span className="tabular-nums">{formatMoney(selectedOrder.taxAmount)}</span>
                 </div>
                 <div className="flex justify-between border-t border-stone-200 pt-2 font-display text-sm font-bold text-slate-900">
                   <span>Total Amount</span>
-                  <span className="tabular-nums">{formatCurrency(selectedOrder.totalAmount)}</span>
+                  <span className="tabular-nums">{formatMoney(selectedOrder.totalAmount)}</span>
                 </div>
               </div>
 

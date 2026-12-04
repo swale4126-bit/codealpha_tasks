@@ -6,7 +6,8 @@ import { getCategories } from '../../services/categoryService.js';
 import { getAdminProducts, updateAdminProductInventory } from '../../services/adminService.js';
 import useToast from '../../hooks/useToast.js';
 import useDebounce from '../../hooks/useDebounce.js';
-import { extractApiError, formatCurrency } from '../../utils/formatters.js';
+import useSettings from '../../hooks/useSettings.js';
+import { extractApiError } from '../../utils/formatters.js';
 import Badge from '../../components/common/Badge.jsx';
 import Button from '../../components/common/Button.jsx';
 import ConfirmDialog from '../../components/common/ConfirmDialog.jsx';
@@ -33,6 +34,7 @@ const INITIAL_FORM = {
 export default function AdminProductsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const toast = useToast();
+  const { formatMoney } = useSettings();
 
   const [categories, setCategories] = useState([]);
   const [products, setProducts] = useState([]);
@@ -355,11 +357,11 @@ export default function AdminProductsPage() {
                       <td className="px-4 py-3 font-semibold text-slate-800">{p.category.name}</td>
                       <td className="px-4 py-3 tabular-nums">
                         <span className="font-display font-bold text-slate-900">
-                          {formatCurrency(p.price)}
+                          {formatMoney(p.price)}
                         </span>
                         {p.compareAtPrice && p.compareAtPrice > p.price && (
                           <span className="block text-[11px] text-slate-400 line-through">
-                            {formatCurrency(p.compareAtPrice)}
+                            {formatMoney(p.compareAtPrice)}
                           </span>
                         )}
                       </td>

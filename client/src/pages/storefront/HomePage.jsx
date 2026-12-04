@@ -9,7 +9,8 @@ import {
 } from 'lucide-react';
 import { getCategories } from '../../services/categoryService.js';
 import { getProducts } from '../../services/productService.js';
-import { extractApiError, formatCurrency } from '../../utils/formatters.js';
+import useSettings from '../../hooks/useSettings.js';
+import { extractApiError } from '../../utils/formatters.js';
 import SafeImage from '../../components/common/SafeImage.jsx';
 import ProductCard from '../../components/products/ProductCard.jsx';
 import ProductSkeleton from '../../components/products/ProductSkeleton.jsx';
@@ -37,6 +38,7 @@ const HERO_SPOTLIGHT_DEFAULTS = [
 ];
 
 export default function HomePage() {
+  const { settings, formatMoney, taxPercentLabel } = useSettings();
   const [categories, setCategories] = useState([]);
   const [featuredProducts, setFeaturedProducts] = useState([]);
   const [newestProducts, setNewestProducts] = useState([]);
@@ -94,12 +96,11 @@ export default function HomePage() {
             </span>
 
             <h1 className="mt-3 font-display text-3xl font-extrabold tracking-tight text-slate-900 sm:text-4xl lg:text-[2.75rem] lg:leading-[1.12]">
-              Thoughtful design for work, home, and daily life.
+              {settings.storeTagline}
             </h1>
 
             <p className="mt-4 max-w-lg text-base leading-relaxed text-slate-600">
-              Discover precision audio, ergonomic workspace upgrades, minimalist home lighting, and
-              durable travel gear—backed by real-time stock tracking and transparent fulfillment.
+              {settings.storeDescription}
             </p>
 
             <div className="mt-6 flex flex-wrap items-center gap-3">
@@ -129,7 +130,11 @@ export default function HomePage() {
               <div>
                 <dt className="text-xs font-medium text-slate-500">Free Shipping</dt>
                 <dd className="mt-0.5 font-display text-base font-bold tabular-nums text-slate-900">
-                  Orders $100+
+                  {Number(settings.freeShippingThreshold) > 0
+                    ? `${formatMoney(settings.freeShippingThreshold)}+`
+                    : Number(settings.standardShippingFee) === 0
+                      ? 'Always Free'
+                      : formatMoney(settings.standardShippingFee)}
                 </dd>
               </div>
               <div>
@@ -169,7 +174,7 @@ export default function HomePage() {
                       </h2>
                     </div>
                     <p className="mt-1.5 font-display text-sm font-bold tabular-nums text-slate-900">
-                      {formatCurrency(item.price)}
+                      {formatMoney(item.price)}
                     </p>
                   </div>
                 </Link>
@@ -187,9 +192,15 @@ export default function HomePage() {
               <Truck className="h-5 w-5" aria-hidden="true" />
             </div>
             <div>
-              <h2 className="text-sm font-bold text-slate-900">Free Shipping Over $100</h2>
+              <h2 className="text-sm font-bold text-slate-900">
+                {Number(settings.freeShippingThreshold) > 0
+                  ? `Free Shipping Over ${formatMoney(settings.freeShippingThreshold)}`
+                  : 'Transparent Shipping'}
+              </h2>
               <p className="mt-0.5 text-xs leading-relaxed text-slate-600">
-                $9.99 flat-rate shipping under $100, automatically waived at $100+ with live order tracking.
+                {Number(settings.freeShippingThreshold) > 0
+                  ? `${formatMoney(settings.standardShippingFee)} flat-rate shipping under ${formatMoney(settings.freeShippingThreshold)}, automatically waived above threshold.`
+                  : `${formatMoney(settings.standardShippingFee)} standard shipping with live order tracking.`}
               </p>
             </div>
           </div>
@@ -199,9 +210,16 @@ export default function HomePage() {
               <ShieldCheck className="h-5 w-5" aria-hidden="true" />
             </div>
             <div>
-              <h2 className="text-sm font-bold text-slate-900">COD &amp; Simulated Checkout</h2>
+              <h2 className="text-sm font-bold text-slate-900">Flexible Checkout Modes</h2>
               <p className="mt-0.5 text-xs leading-relaxed text-slate-600">
-                Test orders with Cash on Delivery or Simulated Demo Card—no real card charges are processed.
+                Enabled payment options:{' '}
+                {[
+                  settings.enableCod && 'Cash on Delivery',
+                  settings.enableSimulatedCard && 'Simulated Demo Card',
+                ]
+                  .filter(Boolean)
+                  .join(' & ')}
+                —no real card charges are processed.
               </p>
             </div>
           </div>
@@ -316,13 +334,15 @@ export default function HomePage() {
             <div className="flex flex-col justify-between gap-4 rounded-2xl bg-brand-700 px-6 py-6 text-white sm:flex-row sm:items-center sm:px-8">
               <div>
                 <p className="text-xs font-semibold uppercase tracking-wider text-brand-100">
-                  Free Standard Shipping Threshold
+                  Store Pricing &amp; Shipping Policy
                 </p>
                 <h2 className="mt-1 font-display text-xl font-bold sm:text-2xl">
-                  Orders over $100 ship free with live status tracking.
+                  {Number(settings.freeShippingThreshold) > 0
+                    ? `Orders over ${formatMoney(settings.freeShippingThreshold)} ship free with live tracking.`
+                    : `Shop curated essentials with live order status tracking.`}
                 </h2>
                 <p className="mt-1 text-sm text-brand-50/90">
-                  Your cart automatically calculates shipping and 8% estimated tax before you place an order.
+                  Your cart calculates shipping ({formatMoney(settings.standardShippingFee)} standard) and {taxPercentLabel} estimated tax automatically before checkout.
                 </p>
               </div>
               <Link

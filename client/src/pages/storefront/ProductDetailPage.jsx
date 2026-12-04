@@ -3,7 +3,8 @@ import { useParams } from 'react-router-dom';
 import { Check, Minus, Plus, ShieldCheck, ShoppingBag, Truck } from 'lucide-react';
 import { getProductByIdOrSlug } from '../../services/productService.js';
 import useCart from '../../hooks/useCart.js';
-import { extractApiError, formatCurrency, getDiscountPercent } from '../../utils/formatters.js';
+import useSettings from '../../hooks/useSettings.js';
+import { extractApiError, getDiscountPercent } from '../../utils/formatters.js';
 import Badge from '../../components/common/Badge.jsx';
 import Breadcrumbs from '../../components/common/Breadcrumbs.jsx';
 import Button from '../../components/common/Button.jsx';
@@ -16,6 +17,7 @@ import ReviewSection from '../../components/products/ReviewSection.jsx';
 export default function ProductDetailPage() {
   const { idOrSlug } = useParams();
   const { addToCart, openDrawer } = useCart();
+  const { settings, formatMoney } = useSettings();
   const [addingToCart, setAddingToCart] = useState(false);
 
   const [product, setProduct] = useState(null);
@@ -64,6 +66,7 @@ export default function ProductDetailPage() {
   const discount = getDiscountPercent(product.price, product.compareAtPrice);
   const outOfStock = product.stockQuantity <= 0;
   const lowStock = !outOfStock && product.stockQuantity <= product.lowStockThreshold;
+  const hasFreeThreshold = Number(settings.freeShippingThreshold) > 0;
 
   const handleAddToCart = async () => {
     if (outOfStock || addingToCart) return;
@@ -150,12 +153,12 @@ export default function ProductDetailPage() {
 
           <div className="mt-4 flex flex-wrap items-baseline gap-3 tabular-nums">
             <span className="font-display text-3xl font-extrabold text-slate-900">
-              {formatCurrency(product.price)}
+              {formatMoney(product.price)}
             </span>
             {product.compareAtPrice && product.compareAtPrice > product.price && (
               <>
                 <span className="text-lg text-slate-400 line-through">
-                  {formatCurrency(product.compareAtPrice)}
+                  {formatMoney(product.compareAtPrice)}
                 </span>
                 <Badge variant="success">Save {discount}%</Badge>
               </>
@@ -216,17 +219,19 @@ export default function ProductDetailPage() {
             </Button>
           </div>
 
-          {/* Product Details & Policy Summary */}
+          {/* Product Details & Configurable Store Policy Summary */}
           <div className="mt-6 space-y-2.5 rounded-2xl border border-stone-200 bg-stone-50 p-4 text-xs text-slate-600">
-            <div className="flex items-center gap-2.5">
-              <Truck className="h-4 w-4 shrink-0 text-brand-600" aria-hidden="true" />
-              <span>Free standard shipping over $100 ($9.99 flat rate below $100).</span>
-            </div>
-            <div className="flex items-center gap-2.5">
-              <ShieldCheck className="h-4 w-4 shrink-0 text-brand-600" aria-hidden="true" />
+            <div className="flex items-start gap-2.5">
+              <Truck className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" aria-hidden="true" />
               <span>
-                Cash on Delivery &amp; Simulated Checkout supported. Pending and Confirmed orders can be cancelled from Order Details.
+                {hasFreeThreshold
+                  ? `Free standard shipping over ${formatMoney(settings.freeShippingThreshold)} (${formatMoney(settings.standardShippingFee)} flat rate below threshold).`
+                  : `Standard shipping rate: ${formatMoney(settings.standardShippingFee)}.`}
               </span>
+            </div>
+            <div className="flex items-start gap-2.5">
+              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" aria-hidden="true" />
+              <span>{settings.cancellationPolicy}</span>
             </div>
           </div>
         </div>

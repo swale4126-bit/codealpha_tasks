@@ -1,15 +1,31 @@
 import { query, withTransaction } from '../config/db.js';
+import { DEFAULT_STORE_SETTINGS, getStoreSettings } from './settingsModel.js';
 
-export const FREE_SHIPPING_THRESHOLD = 100;
-export const STANDARD_SHIPPING_FEE = 9.99;
-export const TAX_RATE = 0.08;
-
-export function calculateTotals(subtotal) {
+export function calculateTotals(subtotal, settings = DEFAULT_STORE_SETTINGS) {
   const cleanSubtotal = Number(Number(subtotal || 0).toFixed(2));
-  const shippingFee =
-    cleanSubtotal === 0 || cleanSubtotal >= FREE_SHIPPING_THRESHOLD ? 0 : STANDARD_SHIPPING_FEE;
-  const taxAmount = Number((cleanSubtotal * TAX_RATE).toFixed(2));
-  const totalAmount = Number((cleanSubtotal + shippingFee + taxAmount).toFixed(2));
+  const freeThreshold = Number(
+    settings.freeShippingThreshold ?? DEFAULT_STORE_SETTINGS.freeShippingThreshold
+  );
+  const stdShippingFee = Number(
+    settings.standardShippingFee ?? DEFAULT_STORE_SETTINGS.standardShippingFee
+  );
+  const taxRate = Number(settings.taxRate ?? DEFAULT_STORE_SETTINGS.taxRate);
+  const taxInclusive = Boolean(settings.taxInclusive);
+
+  const qualifiesFreeShipping =
+    cleanSubtotal === 0 || (freeThreshold > 0 && cleanSubtotal >= freeThreshold);
+  const shippingFee = qualifiesFreeShipping ? 0 : stdShippingFee;
+
+  let taxAmount = 0;
+  let totalAmount = 0;
+  if (taxInclusive) {
+    taxAmount = Number((cleanSubtotal - cleanSubtotal / (1 + taxRate)).toFixed(2));
+    totalAmount = Number((cleanSubtotal + shippingFee).toFixed(2));
+  } else {
+    taxAmount = Number((cleanSubtotal * taxRate).toFixed(2));
+    totalAmount = Number((cleanSubtotal + shippingFee + taxAmount).toFixed(2));
+  }
+
   return { subtotal: cleanSubtotal, shippingFee, taxAmount, totalAmount };
 }
 
@@ -77,9 +93,10 @@ export async function getCartByUserId(userId) {
     };
   });
 
+  const settings = await getStoreSettings('default');
   const itemCount = items.reduce((sum, item) => sum + item.quantity, 0);
   const rawSubtotal = items.reduce((sum, item) => sum + item.lineTotal, 0);
-  const totals = calculateTotals(rawSubtotal);
+  const totals = calculateTotals(rawSubtotal, settings);
 
   return {
     cartId,

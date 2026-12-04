@@ -1,9 +1,11 @@
 import { Link } from 'react-router-dom';
 import { Minus, Plus, Trash2 } from 'lucide-react';
-import { formatCurrency } from '../../utils/formatters.js';
+import useSettings from '../../hooks/useSettings.js';
 import SafeImage from '../common/SafeImage.jsx';
 
 export default function CartItemRow({ item, onUpdateQuantity, onRemove, compact = false }) {
+  const { formatMoney } = useSettings();
+
   return (
     <div className={`flex items-center gap-3.5 ${compact ? 'py-3' : 'border-b border-stone-200 py-4 last:border-b-0'}`}>
       <Link
@@ -21,7 +23,7 @@ export default function CartItemRow({ item, onUpdateQuantity, onRemove, compact 
           {item.name}
         </Link>
         <p className="mt-0.5 text-xs tabular-nums text-slate-500">
-          {formatCurrency(item.price)} each
+          {formatMoney(item.price)} each
         </p>
 
         <div className="mt-2 flex items-center gap-3">
@@ -63,7 +65,7 @@ export default function CartItemRow({ item, onUpdateQuantity, onRemove, compact 
 
       <div className="text-right">
         <span className="font-display text-sm font-bold tabular-nums text-slate-900">
-          {formatCurrency(item.lineTotal || item.price * item.quantity)}
+          {formatMoney(item.lineTotal || item.price * item.quantity)}
         </span>
       </div>
     </div>

@@ -1,19 +1,25 @@
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, ShoppingBag, Truck, X } from 'lucide-react';
 import useCart from '../../hooks/useCart.js';
-import { formatCurrency } from '../../utils/formatters.js';
+import useSettings from '../../hooks/useSettings.js';
 import Button from '../common/Button.jsx';
 import CartItemRow from './CartItemRow.jsx';
 
 export default function CartDrawer() {
   const { cart, isDrawerOpen, closeDrawer, updateQuantity, removeItem } = useCart();
+  const { settings, formatMoney, taxPercentLabel } = useSettings();
   const navigate = useNavigate();
 
   if (!isDrawerOpen) return null;
 
-  const freeShippingThreshold = 100;
-  const remainingForFreeShipping = Math.max(0, freeShippingThreshold - cart.subtotal);
-  const freeShippingPct = Math.min(100, Math.round((cart.subtotal / freeShippingThreshold) * 100));
+  const freeShippingThreshold = Number(settings.freeShippingThreshold ?? 100);
+  const hasFreeThreshold = freeShippingThreshold > 0;
+  const remainingForFreeShipping = hasFreeThreshold
+    ? Math.max(0, freeShippingThreshold - cart.subtotal)
+    : 0;
+  const freeShippingPct = hasFreeThreshold
+    ? Math.min(100, Math.round((cart.subtotal / freeShippingThreshold) * 100))
+    : 0;
 
   const handleGoToCheckout = () => {
     closeDrawer();
@@ -61,26 +67,32 @@ export default function CartDrawer() {
           </div>
 
           {/* Free Shipping Progress Helper */}
-          <div className="border-b border-stone-100 bg-brand-50/60 px-5 py-3 sm:px-6">
-            <div className="flex items-center gap-2 text-xs font-medium text-brand-800">
-              <Truck className="h-4 w-4 shrink-0 text-brand-600" aria-hidden="true" />
-              {remainingForFreeShipping > 0 ? (
-                <span>
-                  Add <strong className="font-bold tabular-nums">{formatCurrency(remainingForFreeShipping)}</strong> more for Free Standard Shipping!
-                </span>
-              ) : (
-                <span className="font-bold text-emerald-800">
-                  You have unlocked Free Standard Shipping!
-                </span>
-              )}
+          {hasFreeThreshold && (
+            <div className="border-b border-stone-100 bg-brand-50/60 px-5 py-3 sm:px-6">
+              <div className="flex items-center gap-2 text-xs font-medium text-brand-800">
+                <Truck className="h-4 w-4 shrink-0 text-brand-600" aria-hidden="true" />
+                {remainingForFreeShipping > 0 ? (
+                  <span>
+                    Add{' '}
+                    <strong className="font-bold tabular-nums">
+                      {formatMoney(remainingForFreeShipping)}
+                    </strong>{' '}
+                    more for Free Standard Shipping!
+                  </span>
+                ) : (
+                  <span className="font-bold text-emerald-800">
+                    You have unlocked Free Standard Shipping!
+                  </span>
+                )}
+              </div>
+              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-brand-100">
+                <div
+                  className="h-full rounded-full bg-brand-500 transition-all duration-300"
+                  style={{ width: `${freeShippingPct}%` }}
+                />
+              </div>
             </div>
-            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-brand-100">
-              <div
-                className="h-full rounded-full bg-brand-500 transition-all duration-300"
-                style={{ width: `${freeShippingPct}%` }}
-              />
-            </div>
-          </div>
+          )}
 
           {/* Items List */}
           <div className="flex-1 divide-y divide-stone-100 overflow-y-auto px-5 sm:px-6">
@@ -120,7 +132,7 @@ export default function CartDrawer() {
               <div className="flex items-center justify-between text-xs text-slate-600">
                 <span>Subtotal</span>
                 <span className="font-semibold tabular-nums text-slate-900">
-                  {formatCurrency(cart.subtotal)}
+                  {formatMoney(cart.subtotal)}
                 </span>
               </div>
               <div className="flex items-center justify-between text-xs text-slate-600">
@@ -129,20 +141,20 @@ export default function CartDrawer() {
                   {cart.shippingFee === 0 ? (
                     <strong className="font-semibold text-emerald-700">FREE</strong>
                   ) : (
-                    formatCurrency(cart.shippingFee)
+                    formatMoney(cart.shippingFee)
                   )}
                 </span>
               </div>
               <div className="flex items-center justify-between text-xs text-slate-600">
-                <span>Estimated Tax (8%)</span>
+                <span>Estimated Tax ({taxPercentLabel})</span>
                 <span className="font-semibold tabular-nums text-slate-900">
-                  {formatCurrency(cart.taxAmount)}
+                  {formatMoney(cart.taxAmount)}
                 </span>
               </div>
               <div className="flex items-center justify-between border-t border-stone-200 pt-2.5 text-base">
                 <span className="font-bold text-slate-900">Estimated Total</span>
                 <span className="font-display text-lg font-extrabold tabular-nums text-slate-900">
-                  {formatCurrency(cart.totalAmount)}
+                  {formatMoney(cart.totalAmount)}
                 </span>
               </div>
 

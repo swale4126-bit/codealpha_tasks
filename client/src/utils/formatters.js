@@ -1,18 +1,26 @@
-export function formatCurrency(amount) {
+export function formatCurrency(amount, currencyCode = 'USD', locale = 'en-US') {
   const num = Number(amount || 0);
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: 'USD',
-  }).format(num);
+  try {
+    return new Intl.NumberFormat(locale || 'en-US', {
+      style: 'currency',
+      currency: currencyCode || 'USD',
+    }).format(num);
+  } catch {
+    return `${currencyCode || 'USD'} ${num.toFixed(2)}`;
+  }
 }
 
-export function formatDate(dateString) {
+export function formatDate(dateString, locale = 'en-US') {
   if (!dateString) return '';
-  return new Intl.DateTimeFormat('en-US', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  }).format(new Date(dateString));
+  try {
+    return new Intl.DateTimeFormat(locale || 'en-US', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    }).format(new Date(dateString));
+  } catch {
+    return new Date(dateString).toLocaleDateString();
+  }
 }
 
 export function getDiscountPercent(price, compareAtPrice) {

@@ -3,11 +3,13 @@ import { ShoppingBag } from 'lucide-react';
 import Badge from '../common/Badge.jsx';
 import SafeImage from '../common/SafeImage.jsx';
 import StarRating from '../common/StarRating.jsx';
-import { formatCurrency, getDiscountPercent } from '../../utils/formatters.js';
+import { getDiscountPercent } from '../../utils/formatters.js';
 import useCart from '../../hooks/useCart.js';
+import useSettings from '../../hooks/useSettings.js';
 
 export default function ProductCard({ product, onQuickAdd }) {
   const { addToCart } = useCart();
+  const { formatMoney } = useSettings();
   const discount = getDiscountPercent(product.price, product.compareAtPrice);
   const outOfStock = product.stockQuantity <= 0;
   const lowStock = !outOfStock && product.stockQuantity <= product.lowStockThreshold;
@@ -75,11 +77,11 @@ export default function ProductCard({ product, onQuickAdd }) {
         <div className="mt-auto flex items-center justify-between gap-2 border-t border-stone-100 pt-3.5">
           <div className="flex flex-wrap items-baseline gap-1.5 tabular-nums">
             <span className="font-display text-lg font-bold text-slate-900">
-              {formatCurrency(product.price)}
+              {formatMoney(product.price)}
             </span>
             {product.compareAtPrice && product.compareAtPrice > product.price && (
               <span className="text-xs text-slate-400 line-through">
-                {formatCurrency(product.compareAtPrice)}
+                {formatMoney(product.compareAtPrice)}
               </span>
             )}
           </div>

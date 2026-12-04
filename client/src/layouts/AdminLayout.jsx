@@ -7,6 +7,7 @@ import {
   FolderTree,
   LogOut,
   Menu,
+  Settings,
   Shield,
   ShoppingBag,
   Store,
@@ -23,6 +24,7 @@ const ROUTE_TITLES = {
   '/admin/products': 'Products & Inventory',
   '/admin/categories': 'Departments',
   '/admin/customers': 'Customers',
+  '/admin/settings': 'Store Settings',
 };
 
 export default function AdminLayout() {
@@ -44,6 +46,7 @@ export default function AdminLayout() {
     { name: 'Products', to: '/admin/products', icon: Boxes },
     { name: 'Categories', to: '/admin/categories', icon: FolderTree },
     { name: 'Customers', to: '/admin/customers', icon: Users },
+    { name: 'Settings', to: '/admin/settings', icon: Settings },
   ];
 
   const currentSection = ROUTE_TITLES[location.pathname] || 'Control Hub';

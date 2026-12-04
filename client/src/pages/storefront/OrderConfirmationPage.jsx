@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { CheckCircle2, Package, ShoppingBag, Truck } from 'lucide-react';
 import { getOrderByIdRequest } from '../../services/orderService.js';
-import { formatCurrency, formatDate, getPaymentStatusMeta } from '../../utils/formatters.js';
+import useSettings from '../../hooks/useSettings.js';
+import { formatDate, getPaymentStatusMeta } from '../../utils/formatters.js';
 import Badge from '../../components/common/Badge.jsx';
 import Breadcrumbs from '../../components/common/Breadcrumbs.jsx';
 import Button from '../../components/common/Button.jsx';
@@ -11,6 +12,7 @@ import { ErrorState, LoadingSpinner } from '../../components/common/StateBlocks.
 
 export default function OrderConfirmationPage() {
   const { id } = useParams();
+  const { settings, formatMoney } = useSettings();
   const [order, setOrder] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -59,7 +61,7 @@ export default function OrderConfirmationPage() {
           Order Confirmed!
         </h1>
         <p className="mt-1.5 text-sm text-slate-600">
-          Thank you for shopping with KoraMarket. We have received your order and reserved your items.
+          Thank you for shopping with {settings.storeName}. We have received your order and reserved your items.
         </p>
         <p className="mt-2.5 font-mono text-xs font-bold text-emerald-800">
           Order Number: {order.orderNumber}
@@ -124,12 +126,12 @@ export default function OrderConfirmationPage() {
                   <div className="min-w-0">
                     <p className="truncate text-xs font-bold text-slate-900">{item.productName}</p>
                     <p className="text-xs tabular-nums text-slate-500">
-                      Qty: {item.quantity} &times; {formatCurrency(item.unitPrice)}
+                      Qty: {item.quantity} &times; {formatMoney(item.unitPrice)}
                     </p>
                   </div>
                 </div>
                 <span className="shrink-0 font-display text-sm font-bold tabular-nums text-slate-900">
-                  {formatCurrency(item.lineTotal)}
+                  {formatMoney(item.lineTotal)}
                 </span>
               </div>
             ))}
@@ -141,25 +143,25 @@ export default function OrderConfirmationPage() {
           <div className="flex justify-between">
             <span>Subtotal</span>
             <span className="font-semibold tabular-nums text-slate-900">
-              {formatCurrency(order.subtotal)}
+              {formatMoney(order.subtotal)}
             </span>
           </div>
           <div className="flex justify-between">
             <span>Shipping Fee</span>
             <span className="font-semibold tabular-nums">
-              {order.shippingFee === 0 ? 'FREE' : formatCurrency(order.shippingFee)}
+              {order.shippingFee === 0 ? 'FREE' : formatMoney(order.shippingFee)}
             </span>
           </div>
           <div className="flex justify-between">
-            <span>Estimated Tax (8%)</span>
+            <span>Tax</span>
             <span className="font-semibold tabular-nums text-slate-900">
-              {formatCurrency(order.taxAmount)}
+              {formatMoney(order.taxAmount)}
             </span>
           </div>
           <div className="flex justify-between border-t border-stone-100 pt-2 text-base font-bold text-slate-900">
             <span>Total Paid / Due</span>
             <span className="font-display text-lg font-extrabold tabular-nums">
-              {formatCurrency(order.totalAmount)}
+              {formatMoney(order.totalAmount)}
             </span>
           </div>
         </div>
