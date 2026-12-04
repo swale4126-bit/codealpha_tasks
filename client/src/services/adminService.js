@@ -10,6 +10,17 @@ export async function getAdminSalesSummary(days = 30) {
   return response.data.data;
 }
 
+export async function getAdminProducts(params = {}) {
+  const cleanParams = Object.fromEntries(
+    Object.entries(params).filter(([, v]) => v !== '' && v !== null && v !== undefined)
+  );
+  const response = await api.get('/admin/products', { params: cleanParams });
+  return {
+    products: response.data.data.products,
+    meta: response.data.meta,
+  };
+}
+
 export async function getAdminOrders(params = {}) {
   const response = await api.get('/admin/orders', { params });
   return {

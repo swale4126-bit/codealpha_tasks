@@ -7,6 +7,14 @@ import {
   setProductInventory,
   updateOrderStatusModel,
 } from '../models/adminModel.js';
+import { findProducts } from '../models/productModel.js';
+
+export async function getAdminProductsList(filters) {
+  return await findProducts({
+    ...filters,
+    includeInactive: true,
+  });
+}
 
 export async function getDashboardData() {
   return await fetchDashboardMetrics();

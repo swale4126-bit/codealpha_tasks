@@ -2,11 +2,34 @@ import {
   changeOrderStatus,
   getAdminCustomersList,
   getAdminOrdersList,
+  getAdminProductsList,
   getDashboardData,
   getSalesSummaryData,
   toggleCustomerActive,
   updateInventory,
 } from '../services/adminService.js';
+
+export async function getAdminProducts(req, res, next) {
+  try {
+    const result = await getAdminProductsList({
+      search: req.query.search,
+      category: req.query.category,
+      status: req.query.status,
+      inStock: req.query.inStock,
+      lowStock: req.query.lowStock,
+      sort: req.query.sort,
+      page: req.query.page,
+      limit: req.query.limit,
+    });
+    res.json({
+      success: true,
+      data: { products: result.products },
+      meta: result.meta,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
 
 export async function getDashboard(req, res, next) {
   try {

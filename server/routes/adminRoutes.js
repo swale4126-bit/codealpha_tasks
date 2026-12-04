@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { authenticate, authorize } from '../middleware/authMiddleware.js';
 import {
+  getAdminProducts,
   getCustomers,
   getDashboard,
   getOrders,
@@ -23,6 +24,7 @@ router.use(authenticate, authorize('admin'));
 
 router.get('/dashboard', getDashboard);
 router.get('/sales-summary', salesSummaryValidator, getSalesSummary);
+router.get('/products', getAdminProducts);
 router.get('/orders', getOrders);
 router.patch('/orders/:id/status', updateOrderStatusValidator, updateOrderStatus);
 router.get('/customers', getCustomers);

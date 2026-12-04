@@ -1,22 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
-import {
-  AlertTriangle,
-  ChevronLeft,
-  ChevronRight,
-  Mail,
-  Phone,
-  RefreshCw,
-  Search,
-  ShieldAlert,
-  UserCheck,
-  UserX,
-} from 'lucide-react';
+import { Mail, Phone, RefreshCw, Search, UserCheck, UserX } from 'lucide-react';
 import { getAdminCustomers, updateAdminCustomerStatus } from '../../services/adminService.js';
 import useToast from '../../hooks/useToast.js';
 import useDebounce from '../../hooks/useDebounce.js';
 import { extractApiError, formatCurrency, formatDate } from '../../utils/formatters.js';
 import Badge from '../../components/common/Badge.jsx';
 import Button from '../../components/common/Button.jsx';
+import ConfirmDialog from '../../components/common/ConfirmDialog.jsx';
+import { Input } from '../../components/common/FormField.jsx';
+import Pagination from '../../components/common/Pagination.jsx';
 import { EmptyState, ErrorState, LoadingSpinner } from '../../components/common/StateBlocks.jsx';
 
 export default function AdminCustomersPage() {
@@ -30,6 +22,7 @@ export default function AdminCustomersPage() {
   const debouncedSearch = useDebounce(searchTerm, 350);
   const [page, setPage] = useState(1);
   const [togglingId, setTogglingId] = useState(null);
+  const [confirmTarget, setConfirmTarget] = useState(null);
 
   const loadCustomers = useCallback(async () => {
     setLoading(true);
@@ -53,17 +46,19 @@ export default function AdminCustomersPage() {
     loadCustomers();
   }, [loadCustomers]);
 
-  const handleToggleStatus = async (customer) => {
-    const nextStatus = !customer.isActive;
-    setTogglingId(customer.id);
+  const handleToggleConfirm = async () => {
+    if (!confirmTarget) return;
+    const nextStatus = !confirmTarget.isActive;
+    setTogglingId(confirmTarget.id);
     try {
-      await updateAdminCustomerStatus(customer.id, nextStatus);
+      await updateAdminCustomerStatus(confirmTarget.id, nextStatus);
       toast.success(
-        `Customer "${customer.fullName}" account ${nextStatus ? 'activated' : 'suspended'}.`
+        `Customer "${confirmTarget.fullName}" account ${nextStatus ? 'activated' : 'suspended'}.`
       );
       setCustomers((prev) =>
-        prev.map((c) => (c.id === customer.id ? { ...c, isActive: nextStatus } : c))
+        prev.map((c) => (c.id === confirmTarget.id ? { ...c, isActive: nextStatus } : c))
       );
+      setConfirmTarget(null);
     } catch (err) {
       toast.error(extractApiError(err, 'Failed to update customer status.'));
     } finally {
@@ -72,37 +67,37 @@ export default function AdminCustomersPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
             Customer Directory
           </h1>
           <p className="mt-1 text-xs text-slate-500">
-            View registered customer profiles, track lifetime spending, and manage access.
+            Review registered customer accounts, lifetime order spend, and account access.
           </p>
         </div>
-        <Button variant="outline" size="sm" onClick={loadCustomers}>
-          <RefreshCw className="h-3.5 w-3.5" />
+        <Button variant="outline" size="sm" onClick={loadCustomers} className="w-fit">
+          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
           Refresh
         </Button>
       </div>
 
       {/* Search Input */}
-      <div className="relative w-full sm:w-80">
-        <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
-        <input
-          type="search"
-          value={searchTerm}
-          onChange={(e) => {
-            setSearchTerm(e.target.value);
-            setPage(1);
-          }}
-          placeholder="Search customer by name, email, phone..."
-          className="h-10 w-full rounded-xl border border-stone-200 bg-white pr-4 pl-9 text-xs text-slate-900 shadow-xs focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
-        />
-      </div>
+      <Input
+        type="search"
+        value={searchTerm}
+        onChange={(e) => {
+          setSearchTerm(e.target.value);
+          setPage(1);
+        }}
+        placeholder="Search customer by name, email, phone..."
+        aria-label="Search customers"
+        leftIcon={<Search className="h-4 w-4" />}
+        className="w-full sm:w-80"
+        inputClassName="h-9 text-xs shadow-xs"
+      />
 
       {/* Customers Table */}
       {loading ? (
@@ -112,7 +107,7 @@ export default function AdminCustomersPage() {
       ) : customers.length === 0 ? (
         <EmptyState
           title="No customer accounts found"
-          description="Registered shoppers will be cataloged here once they create accounts."
+          description="Registered shoppers will appear here once they create accounts."
           action={
             searchTerm && (
               <Button size="sm" variant="outline" onClick={() => setSearchTerm('')}>
@@ -127,19 +122,19 @@ export default function AdminCustomersPage() {
             <table className="w-full text-left text-xs">
               <thead className="border-b border-stone-200 bg-stone-50/75 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                 <tr>
-                  <th className="px-5 py-3.5">Customer</th>
-                  <th className="px-5 py-3.5">Contact</th>
-                  <th className="px-5 py-3.5">Total Orders</th>
-                  <th className="px-5 py-3.5">Lifetime Spend</th>
-                  <th className="px-5 py-3.5">Account Status</th>
-                  <th className="px-5 py-3.5">Joined</th>
-                  <th className="px-5 py-3.5 text-right">Actions</th>
+                  <th className="px-4 py-3">Customer</th>
+                  <th className="px-4 py-3">Contact</th>
+                  <th className="px-4 py-3">Orders</th>
+                  <th className="px-4 py-3">Lifetime Spend</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3">Joined</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-stone-100 text-slate-700">
                 {customers.map((c) => (
-                  <tr key={c.id} className="hover:bg-stone-50/60 transition-colors">
-                    <td className="px-5 py-3.5">
+                  <tr key={c.id} className="transition-colors hover:bg-stone-50/60">
+                    <td className="px-4 py-3">
                       <div className="flex items-center gap-3">
                         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-100 font-bold text-brand-700">
                           {c.fullName?.charAt(0) || 'U'}
@@ -150,50 +145,50 @@ export default function AdminCustomersPage() {
                         </div>
                       </div>
                     </td>
-                    <td className="px-5 py-3.5">
+                    <td className="px-4 py-3">
                       <p className="flex items-center gap-1.5 text-slate-700">
-                        <Mail className="h-3 w-3 text-slate-400" />
+                        <Mail className="h-3 w-3 shrink-0 text-slate-400" aria-hidden="true" />
                         {c.email}
                       </p>
                       {c.phone && (
-                        <p className="flex items-center gap-1.5 text-[11px] text-slate-400">
-                          <Phone className="h-3 w-3 text-slate-400" />
+                        <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-400">
+                          <Phone className="h-3 w-3 shrink-0 text-slate-400" aria-hidden="true" />
                           {c.phone}
                         </p>
                       )}
                     </td>
-                    <td className="px-5 py-3.5 font-medium">{c.totalOrders} order(s)</td>
-                    <td className="px-5 py-3.5 font-display font-bold text-slate-900">
+                    <td className="px-4 py-3 tabular-nums font-medium">{c.totalOrders} order(s)</td>
+                    <td className="px-4 py-3 font-display font-bold tabular-nums text-slate-900">
                       {formatCurrency(c.lifetimeSpend)}
                     </td>
-                    <td className="px-5 py-3.5">
+                    <td className="px-4 py-3">
                       {c.isActive ? (
                         <Badge variant="success">Active</Badge>
                       ) : (
                         <Badge variant="danger">Suspended</Badge>
                       )}
                     </td>
-                    <td className="px-5 py-3.5 text-slate-500">{formatDate(c.createdAt)}</td>
-                    <td className="px-5 py-3.5 text-right">
+                    <td className="px-4 py-3 whitespace-nowrap text-slate-500">
+                      {formatDate(c.createdAt)}
+                    </td>
+                    <td className="px-4 py-3 text-right">
                       <Button
                         size="sm"
                         variant={c.isActive ? 'outline' : 'primary'}
                         loading={togglingId === c.id}
-                        onClick={() => handleToggleStatus(c)}
+                        onClick={() => setConfirmTarget(c)}
                         className={
-                          c.isActive
-                            ? 'text-rose-600 hover:border-rose-300 hover:bg-rose-50'
-                            : 'bg-emerald-600 hover:bg-emerald-700'
+                          c.isActive ? 'text-red-600 hover:border-red-300 hover:bg-red-50' : ''
                         }
                       >
                         {c.isActive ? (
                           <>
-                            <UserX className="h-3.5 w-3.5" />
+                            <UserX className="h-3.5 w-3.5" aria-hidden="true" />
                             Suspend
                           </>
                         ) : (
                           <>
-                            <UserCheck className="h-3.5 w-3.5" />
+                            <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
                             Reactivate
                           </>
                         )}
@@ -205,36 +200,37 @@ export default function AdminCustomersPage() {
             </table>
           </div>
 
-          {/* Pagination */}
-          {meta.totalPages > 1 && (
-            <div className="flex items-center justify-between border-t border-stone-200 px-5 py-4 text-xs">
-              <span className="text-slate-500 font-medium">
-                Page {meta.page} of {meta.totalPages} ({meta.total} customers total)
-              </span>
-              <div className="flex items-center gap-2">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={meta.page <= 1}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                >
-                  <ChevronLeft className="h-3.5 w-3.5" />
-                  Previous
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={meta.page >= meta.totalPages}
-                  onClick={() => setPage((p) => p + 1)}
-                >
-                  Next
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-            </div>
-          )}
+          <div className="px-4 pb-4">
+            <Pagination
+              page={meta.page}
+              totalPages={meta.totalPages}
+              total={meta.total}
+              itemLabel="customers"
+              onPageChange={setPage}
+              className="mt-0"
+            />
+          </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(confirmTarget)}
+        title={
+          confirmTarget?.isActive
+            ? `Suspend "${confirmTarget?.fullName}"?`
+            : `Reactivate "${confirmTarget?.fullName}"?`
+        }
+        description={
+          confirmTarget?.isActive
+            ? 'Suspended accounts cannot sign in or use existing sessions until reactivated.'
+            : 'Restores customer login and storefront checkout access immediately.'
+        }
+        confirmLabel={confirmTarget?.isActive ? 'Suspend Account' : 'Reactivate Account'}
+        variant={confirmTarget?.isActive ? 'danger' : 'primary'}
+        loading={togglingId === confirmTarget?.id}
+        onConfirm={handleToggleConfirm}
+        onCancel={() => setConfirmTarget(null)}
+      />
     </div>
   );
 }

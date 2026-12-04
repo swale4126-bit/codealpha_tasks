@@ -156,7 +156,32 @@ describe('Phase 8 — Admin Operations & Analytics API', () => {
     assert.equal(reactivateRes.body.data.is_active, true);
   });
 
+  it('GET /api/admin/products returns active and archived inventory with status filters', async () => {
+    const res = await request(app)
+      .get('/api/admin/products?status=all&page=1&limit=10')
+      .set('Authorization', `Bearer ${adminToken}`);
+
+    assert.equal(res.status, 200);
+    assert.equal(res.body.success, true);
+    assert.ok(Array.isArray(res.body.data.products));
+    assert.ok(res.body.meta);
+
+    const lowStockRes = await request(app)
+      .get('/api/admin/products?lowStock=true')
+      .set('Authorization', `Bearer ${adminToken}`);
+    assert.equal(lowStockRes.status, 200);
+    assert.ok(
+      lowStockRes.body.data.products.every((p) => p.stockQuantity <= p.lowStockThreshold)
+    );
+  });
+
   it('PATCH /api/admin/products/:id/inventory adjusts stock quantity and threshold', async () => {
+    const beforeRes = await pool.query(
+      `SELECT stock_quantity, low_stock_threshold FROM products WHERE id = $1;`,
+      [testProductId]
+    );
+    const orig = beforeRes.rows[0];
+
     const res = await request(app)
       .patch(`/api/admin/products/${testProductId}/inventory`)
       .set('Authorization', `Bearer ${adminToken}`)
@@ -165,5 +190,11 @@ describe('Phase 8 — Admin Operations & Analytics API', () => {
     assert.equal(res.status, 200);
     assert.equal(res.body.data.stock_quantity, 88);
     assert.equal(res.body.data.low_stock_threshold, 12);
+
+    // Restore original seeded inventory values
+    await pool.query(
+      `UPDATE products SET stock_quantity = $1, low_stock_threshold = $2 WHERE id = $3;`,
+      [orig.stock_quantity, orig.low_stock_threshold, testProductId]
+    );
   });
 });
