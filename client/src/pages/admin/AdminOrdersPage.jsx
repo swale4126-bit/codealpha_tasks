@@ -445,6 +445,11 @@ export default function AdminOrdersPage() {
                             <p className="truncate font-semibold text-slate-900">
                               {item.productName}
                             </p>
+                            {item.variantTitle && (
+                              <p className="text-[11px] font-medium text-brand-700">
+                                {item.variantTitle}
+                              </p>
+                            )}
                             <p className="font-mono text-[11px] text-slate-400">
                               SKU: {item.sku} &middot; {item.quantity} &times;{' '}
                               {formatMoney(item.unitPrice)}

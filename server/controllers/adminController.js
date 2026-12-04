@@ -1,7 +1,10 @@
 import {
+  bulkChangeProductCategory,
+  bulkChangeProductStatus,
   changeOrderStatus,
   getAdminCustomersList,
   getAdminOrdersList,
+  getAdminProductDetail,
   getAdminProductsList,
   getDashboardData,
   getSalesSummaryData,
@@ -14,6 +17,7 @@ export async function getAdminProducts(req, res, next) {
     const result = await getAdminProductsList({
       search: req.query.search,
       category: req.query.category,
+      brand: req.query.brand,
       status: req.query.status,
       inStock: req.query.inStock,
       lowStock: req.query.lowStock,
@@ -25,6 +29,44 @@ export async function getAdminProducts(req, res, next) {
       success: true,
       data: { products: result.products },
       meta: result.meta,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function getAdminProductById(req, res, next) {
+  try {
+    const product = await getAdminProductDetail(req.params.id);
+    res.json({
+      success: true,
+      data: { product },
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function bulkUpdateProductsStatus(req, res, next) {
+  try {
+    const result = await bulkChangeProductStatus(req.body.productIds, req.body.status);
+    res.json({
+      success: true,
+      message: `${result.updatedCount} product(s) updated to "${result.status}" status.`,
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function bulkUpdateProductsCategory(req, res, next) {
+  try {
+    const result = await bulkChangeProductCategory(req.body.productIds, req.body.categoryId);
+    res.json({
+      success: true,
+      message: `${result.updatedCount} product(s) reassigned to selected category.`,
+      data: result,
     });
   } catch (error) {
     next(error);

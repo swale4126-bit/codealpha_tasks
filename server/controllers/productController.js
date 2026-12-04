@@ -4,6 +4,7 @@ import {
   addProduct,
   editProduct,
   getProductDetails,
+  listCatalogBrands,
   listStorefrontProducts,
   removeProduct,
 } from '../services/productService.js';
@@ -12,6 +13,7 @@ export const getProducts = asyncHandler(async (req, res) => {
   const { products, meta } = await listStorefrontProducts({
     search: req.query.search,
     category: req.query.category,
+    brand: req.query.brand,
     minPrice: req.query.minPrice,
     maxPrice: req.query.maxPrice,
     minRating: req.query.minRating,
@@ -26,6 +28,14 @@ export const getProducts = asyncHandler(async (req, res) => {
     message: 'Products retrieved successfully',
     data: { products },
     meta,
+  });
+});
+
+export const getProductBrands = asyncHandler(async (_req, res) => {
+  const brands = await listCatalogBrands({ includeInactive: false });
+  return sendSuccess(res, {
+    message: 'Catalog brands retrieved successfully',
+    data: { brands },
   });
 });
 

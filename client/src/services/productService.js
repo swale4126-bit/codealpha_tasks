@@ -11,6 +11,11 @@ export async function getProducts(params = {}) {
   };
 }
 
+export async function getCatalogBrands() {
+  const res = await api.get('/products/brands');
+  return res.data.data.brands;
+}
+
 export async function getProductByIdOrSlug(idOrSlug) {
   const res = await api.get(`/products/${idOrSlug}`);
   return res.data.data;

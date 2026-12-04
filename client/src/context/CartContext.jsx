@@ -15,6 +15,10 @@ import { extractApiError } from '../utils/formatters.js';
 
 const GUEST_CART_KEY = 'koramarket_guest_cart';
 
+function getGuestItemKey(productId, variantId = null) {
+  return `${productId}::${variantId || 'base'}`;
+}
+
 function computeTotals(items, settings) {
   const itemCount = items.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
   const subtotal = Number(
@@ -93,6 +97,7 @@ export function CartProvider({ children }) {
       if (guestItems.length > 0) {
         const payload = guestItems.map((i) => ({
           productId: i.productId,
+          variantId: i.variantId || null,
           quantity: i.quantity,
         }));
         const merged = await mergeCartRequest(payload);
@@ -115,18 +120,34 @@ export function CartProvider({ children }) {
   }, [refreshCart]);
 
   const addToCart = useCallback(
-    async (product, quantity = 1) => {
+    async (product, quantity = 1, variant = null) => {
       const requestedQty = Math.max(1, Number(quantity) || 1);
+      const variantId = variant?.id || null;
+      const itemTitle = variant ? `${product.name} (${variant.title})` : product.name;
+      const effectivePrice = Number(variant ? variant.price : product.price);
+      const effectiveCompareAt =
+        variant?.compareAtPrice !== undefined && variant?.compareAtPrice !== null
+          ? Number(variant.compareAtPrice)
+          : product.compareAtPrice
+            ? Number(product.compareAtPrice)
+            : null;
+      const effectiveStock = Number(
+        variant ? variant.stockQuantity : product.stockQuantity
+      );
+      const effectiveSku = variant?.sku || product.sku;
+      const effectiveImage =
+        variant?.imageUrl || product.primaryImage || product.images?.[0]?.imageUrl || null;
 
       if (isAuthenticated) {
         setLoading(true);
         try {
           const updated = await addCartItemRequest({
             productId: product.id,
+            variantId,
             quantity: requestedQty,
           });
           setCart(updated);
-          toast.success(`Added ${product.name} to cart.`);
+          toast.success(`Added ${itemTitle} to cart.`);
           openDrawer();
         } catch (err) {
           toast.error(extractApiError(err, 'Could not add to cart.'));
@@ -141,43 +162,52 @@ export function CartProvider({ children }) {
         return;
       }
 
-      // Guest cart mode
       const currentItems = loadGuestItems();
-      const existingIdx = currentItems.findIndex((i) => i.productId === product.id);
+      const targetKey = getGuestItemKey(product.id, variantId);
+      const existingIdx = currentItems.findIndex(
+        (i) => getGuestItemKey(i.productId, i.variantId || null) === targetKey
+      );
       let updatedItems = [];
 
       if (existingIdx >= 0) {
         const nextQty = currentItems[existingIdx].quantity + requestedQty;
-        if (product.stockQuantity && nextQty > product.stockQuantity) {
-          toast.error(`Only ${product.stockQuantity} available in stock.`);
+        if (effectiveStock >= 0 && nextQty > effectiveStock) {
+          toast.error(`Only ${effectiveStock} available in stock.`);
           return;
         }
         updatedItems = [...currentItems];
         updatedItems[existingIdx] = {
           ...updatedItems[existingIdx],
           quantity: nextQty,
-          lineTotal: Number((nextQty * product.price).toFixed(2)),
+          lineTotal: Number((nextQty * effectivePrice).toFixed(2)),
         };
       } else {
-        if (product.stockQuantity && requestedQty > product.stockQuantity) {
-          toast.error(`Only ${product.stockQuantity} available in stock.`);
+        if (effectiveStock <= 0) {
+          toast.error(`"${itemTitle}" is currently out of stock.`);
+          return;
+        }
+        if (requestedQty > effectiveStock) {
+          toast.error(`Only ${effectiveStock} available in stock.`);
           return;
         }
         updatedItems = [
           ...currentItems,
           {
-            itemId: `guest-${product.id}`,
+            itemId: variantId ? `guest-${product.id}-${variantId}` : `guest-${product.id}`,
             productId: product.id,
+            variantId,
+            variantTitle: variant?.title || null,
+            variantOptions: variant?.optionValues || null,
             name: product.name,
             slug: product.slug,
-            sku: product.sku,
-            price: Number(product.price),
-            compareAtPrice: product.compareAtPrice ? Number(product.compareAtPrice) : null,
-            primaryImage: product.primaryImage || product.images?.[0]?.imageUrl || null,
-            stockQuantity: product.stockQuantity || 99,
+            sku: effectiveSku,
+            price: effectivePrice,
+            compareAtPrice: effectiveCompareAt,
+            primaryImage: effectiveImage,
+            stockQuantity: effectiveStock || 99,
             isAvailable: true,
             quantity: requestedQty,
-            lineTotal: Number((requestedQty * Number(product.price)).toFixed(2)),
+            lineTotal: Number((requestedQty * effectivePrice).toFixed(2)),
           },
         ];
       }
@@ -185,7 +215,7 @@ export function CartProvider({ children }) {
       const nextCart = { items: updatedItems, ...computeTotals(updatedItems, settings) };
       localStorage.setItem(GUEST_CART_KEY, JSON.stringify(updatedItems));
       setCart(nextCart);
-      toast.success(`Added ${product.name} to cart.`);
+      toast.success(`Added ${itemTitle} to cart.`);
       openDrawer();
     },
     [isAuthenticated, settings, openDrawer, toast]
@@ -208,9 +238,10 @@ export function CartProvider({ children }) {
         return;
       }
 
+      const targetKey = getGuestItemKey(item.productId, item.variantId || null);
       const currentItems = loadGuestItems();
       const updatedItems = currentItems.map((i) => {
-        if (i.productId === item.productId) {
+        if (getGuestItemKey(i.productId, i.variantId || null) === targetKey) {
           return {
             ...i,
             quantity: qty,
@@ -243,8 +274,11 @@ export function CartProvider({ children }) {
         return;
       }
 
+      const targetKey = getGuestItemKey(item.productId, item.variantId || null);
       const currentItems = loadGuestItems();
-      const updatedItems = currentItems.filter((i) => i.productId !== item.productId);
+      const updatedItems = currentItems.filter(
+        (i) => getGuestItemKey(i.productId, i.variantId || null) !== targetKey
+      );
       const nextCart = { items: updatedItems, ...computeTotals(updatedItems, settings) };
       localStorage.setItem(GUEST_CART_KEY, JSON.stringify(updatedItems));
       setCart(nextCart);

@@ -2,8 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Search, SlidersHorizontal, X } from 'lucide-react';
 import useDebounce from '../../hooks/useDebounce.js';
+import useSettings from '../../hooks/useSettings.js';
 import { getCategories } from '../../services/categoryService.js';
-import { getProducts } from '../../services/productService.js';
+import { getCatalogBrands, getProducts } from '../../services/productService.js';
 import { extractApiError } from '../../utils/formatters.js';
 import Breadcrumbs from '../../components/common/Breadcrumbs.jsx';
 import Button from '../../components/common/Button.jsx';
@@ -15,8 +16,10 @@ import { EmptyState, ErrorState } from '../../components/common/StateBlocks.jsx'
 
 export default function CatalogPage() {
   const [searchParams, setSearchParams] = useSearchParams();
+  const { settings } = useSettings();
 
   const [categories, setCategories] = useState([]);
+  const [brands, setBrands] = useState([]);
   const [products, setProducts] = useState([]);
   const [meta, setMeta] = useState({ page: 1, limit: 9, total: 0, totalPages: 1 });
   const [loading, setLoading] = useState(true);
@@ -28,6 +31,7 @@ export default function CatalogPage() {
   const debouncedSearch = useDebounce(searchInput, 350);
 
   const category = searchParams.get('category') || '';
+  const brand = searchParams.get('brand') || '';
   const minPrice = searchParams.get('minPrice') || '';
   const maxPrice = searchParams.get('maxPrice') || '';
   const minRating = searchParams.get('minRating') || '';
@@ -70,6 +74,9 @@ export default function CatalogPage() {
     getCategories()
       .then(setCategories)
       .catch(() => {});
+    getCatalogBrands()
+      .then(setBrands)
+      .catch(() => {});
   }, []);
 
   const fetchCatalog = useCallback(async () => {
@@ -79,6 +86,7 @@ export default function CatalogPage() {
       const result = await getProducts({
         search: searchParams.get('search') || undefined,
         category: category || undefined,
+        brand: brand || undefined,
         minPrice: minPrice || undefined,
         maxPrice: maxPrice || undefined,
         minRating: minRating || undefined,
@@ -95,7 +103,7 @@ export default function CatalogPage() {
     } finally {
       setLoading(false);
     }
-  }, [searchParams, category, minPrice, maxPrice, minRating, inStock, featured, sort, page]);
+  }, [searchParams, category, brand, minPrice, maxPrice, minRating, inStock, featured, sort, page]);
 
   useEffect(() => {
     fetchCatalog();
@@ -104,7 +112,7 @@ export default function CatalogPage() {
   const activeCategoryObj = categories.find((c) => c.slug === category);
   const urlSearch = searchParams.get('search') || '';
   const hasActiveFilters = Boolean(
-    urlSearch || category || minPrice || maxPrice || minRating || inStock || featured
+    urlSearch || category || brand || minPrice || maxPrice || minRating || inStock || featured
   );
 
   const clearAllFilters = () => {
@@ -119,13 +127,65 @@ export default function CatalogPage() {
       : 'Shop Catalog';
 
   const activeChips = [
-    urlSearch ? { key: 'search', label: `Search: "${urlSearch}"`, onClear: () => { setSearchInput(''); updateParam({ search: '' }); } } : null,
-    category ? { key: 'category', label: `Dept: ${activeCategoryObj?.name || category}`, onClear: () => updateParam({ category: '' }) } : null,
-    minPrice ? { key: 'minPrice', label: `Min: $${minPrice}`, onClear: () => updateParam({ minPrice: '' }) } : null,
-    maxPrice ? { key: 'maxPrice', label: `Max: $${maxPrice}`, onClear: () => updateParam({ maxPrice: '' }) } : null,
-    minRating ? { key: 'minRating', label: `${minRating}+ Stars`, onClear: () => updateParam({ minRating: '' }) } : null,
-    inStock ? { key: 'inStock', label: 'In Stock Only', onClear: () => updateParam({ inStock: false }) } : null,
-    featured ? { key: 'featured', label: 'Featured Only', onClear: () => updateParam({ featured: false }) } : null,
+    urlSearch
+      ? {
+          key: 'search',
+          label: `Search: "${urlSearch}"`,
+          onClear: () => {
+            setSearchInput('');
+            updateParam({ search: '' });
+          },
+        }
+      : null,
+    category
+      ? {
+          key: 'category',
+          label: `Dept: ${activeCategoryObj?.name || category}`,
+          onClear: () => updateParam({ category: '' }),
+        }
+      : null,
+    brand
+      ? {
+          key: 'brand',
+          label: `Brand: ${brand}`,
+          onClear: () => updateParam({ brand: '' }),
+        }
+      : null,
+    minPrice
+      ? {
+          key: 'minPrice',
+          label: `Min: ${minPrice}`,
+          onClear: () => updateParam({ minPrice: '' }),
+        }
+      : null,
+    maxPrice
+      ? {
+          key: 'maxPrice',
+          label: `Max: ${maxPrice}`,
+          onClear: () => updateParam({ maxPrice: '' }),
+        }
+      : null,
+    minRating
+      ? {
+          key: 'minRating',
+          label: `${minRating}+ Stars`,
+          onClear: () => updateParam({ minRating: '' }),
+        }
+      : null,
+    inStock
+      ? {
+          key: 'inStock',
+          label: 'In Stock Only',
+          onClear: () => updateParam({ inStock: false }),
+        }
+      : null,
+    featured
+      ? {
+          key: 'featured',
+          label: 'Featured Only',
+          onClear: () => updateParam({ featured: false }),
+        }
+      : null,
   ].filter(Boolean);
 
   return (
@@ -234,7 +294,7 @@ export default function CatalogPage() {
             {/* Search */}
             <Input
               id="filter-search"
-              label="Keyword or SKU"
+              label="Keyword, SKU or Brand"
               type="text"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
@@ -274,27 +334,50 @@ export default function CatalogPage() {
                     key={cat.id}
                     type="button"
                     onClick={() => updateParam({ category: cat.slug })}
-                    className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors ${
+                    className={`flex w-full cursor-pointer items-center justify-between rounded-lg py-1.5 pr-2.5 text-left text-sm transition-colors ${
+                      cat.parentId ? 'pl-5' : 'pl-2.5'
+                    } ${
                       category === cat.slug
                         ? 'bg-brand-50 font-semibold text-brand-700'
                         : 'text-slate-600 hover:bg-stone-100'
                     }`}
                   >
-                    <span className="truncate">{cat.name}</span>
+                    <span className="truncate">
+                      {cat.parentId ? `— ${cat.name}` : cat.name}
+                    </span>
                     <span className="text-xs tabular-nums text-slate-400">{cat.productCount}</span>
                   </button>
                 ))}
               </div>
             </div>
 
+            {/* Brand Filter */}
+            {brands.length > 0 && (
+              <Select
+                id="filter-brand"
+                label="Brand"
+                value={brand}
+                onChange={(e) => updateParam({ brand: e.target.value })}
+              >
+                <option value="">All Brands</option>
+                {brands.map((b) => (
+                  <option key={b} value={b}>
+                    {b}
+                  </option>
+                ))}
+              </Select>
+            )}
+
             {/* Price Range */}
             <div>
-              <p className="text-xs font-semibold text-slate-700">Price Range (USD)</p>
+              <p className="text-xs font-semibold text-slate-700">
+                Price Range ({settings.currencyCode})
+              </p>
               <div className="mt-1.5 grid grid-cols-2 gap-2">
                 <Input
                   type="number"
                   min={0}
-                  placeholder="Min $"
+                  placeholder="Min"
                   aria-label="Minimum price"
                   value={minPrice}
                   onChange={(e) => updateParam({ minPrice: e.target.value })}
@@ -302,7 +385,7 @@ export default function CatalogPage() {
                 <Input
                   type="number"
                   min={0}
-                  placeholder="Max $"
+                  placeholder="Max"
                   aria-label="Maximum price"
                   value={maxPrice}
                   onChange={(e) => updateParam({ maxPrice: e.target.value })}

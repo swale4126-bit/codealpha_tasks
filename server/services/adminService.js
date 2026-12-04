@@ -7,13 +7,44 @@ import {
   setProductInventory,
   updateOrderStatusModel,
 } from '../models/adminModel.js';
-import { findProducts } from '../models/productModel.js';
+import { findCategoryById } from '../models/categoryModel.js';
+import {
+  bulkAssignProductCategoryModel,
+  bulkUpdateProductStatusModel,
+  findProductByIdOrSlug,
+  findProducts,
+} from '../models/productModel.js';
+import AppError from '../utils/AppError.js';
 
 export async function getAdminProductsList(filters) {
   return await findProducts({
     ...filters,
     includeInactive: true,
+    includeCost: true,
   });
+}
+
+export async function getAdminProductDetail(productId) {
+  const product = await findProductByIdOrSlug(productId, {
+    includeInactive: true,
+    includeCost: true,
+  });
+  if (!product) {
+    throw new AppError(404, 'Product not found.');
+  }
+  return product;
+}
+
+export async function bulkChangeProductStatus(productIds, status) {
+  return bulkUpdateProductStatusModel(productIds, status);
+}
+
+export async function bulkChangeProductCategory(productIds, categoryId) {
+  const category = await findCategoryById(categoryId);
+  if (!category) {
+    throw new AppError(400, 'Selected target category does not exist.');
+  }
+  return bulkAssignProductCategoryModel(productIds, categoryId);
 }
 
 export async function getDashboardData() {

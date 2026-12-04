@@ -72,13 +72,18 @@ CREATE INDEX IF NOT EXISTS idx_addresses_user_id ON addresses (user_id);
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS categories (
     id              SERIAL PRIMARY KEY,
+    parent_id       INTEGER      REFERENCES categories(id) ON DELETE SET NULL,
     name            VARCHAR(100) NOT NULL UNIQUE,
     slug            VARCHAR(120) NOT NULL UNIQUE,
     description     TEXT,
     image_url       TEXT,
     created_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-    updated_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+    updated_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+
+    CONSTRAINT chk_categories_not_self_parent CHECK (parent_id IS NULL OR parent_id <> id)
 );
+
+CREATE INDEX IF NOT EXISTS idx_categories_parent_id ON categories (parent_id);
 
 -- ----------------------------------------------------------------------------
 -- 4. PRODUCTS — Storefront catalog with inventory & soft-delete safeguards
@@ -89,12 +94,24 @@ CREATE TABLE IF NOT EXISTS products (
     name                VARCHAR(180)   NOT NULL,
     slug                VARCHAR(200)   NOT NULL UNIQUE,
     sku                 VARCHAR(64)    NOT NULL UNIQUE,
+    barcode             VARCHAR(64),
+    brand               VARCHAR(120),
     short_description   VARCHAR(300),
     description         TEXT           NOT NULL,
     price               NUMERIC(10, 2) NOT NULL,
     compare_at_price    NUMERIC(10, 2),
+    cost_price          NUMERIC(10, 2),
     stock_quantity      INTEGER        NOT NULL DEFAULT 0,
     low_stock_threshold INTEGER        NOT NULL DEFAULT 5,
+    status              VARCHAR(20)    NOT NULL DEFAULT 'active',
+    weight              NUMERIC(10, 3),
+    weight_unit         VARCHAR(10)    NOT NULL DEFAULT 'kg',
+    dimensions          JSONB,
+    seo_title           VARCHAR(180),
+    seo_description     VARCHAR(320),
+    specifications      JSONB          NOT NULL DEFAULT '[]'::jsonb,
+    variant_options     JSONB          NOT NULL DEFAULT '[]'::jsonb,
+    has_variants        BOOLEAN        NOT NULL DEFAULT FALSE,
     is_featured         BOOLEAN        NOT NULL DEFAULT FALSE,
     is_active           BOOLEAN        NOT NULL DEFAULT TRUE,
     deleted_at          TIMESTAMPTZ,
@@ -103,14 +120,21 @@ CREATE TABLE IF NOT EXISTS products (
 
     CONSTRAINT chk_products_price_non_negative CHECK (price >= 0),
     CONSTRAINT chk_products_compare_price CHECK (compare_at_price IS NULL OR compare_at_price >= price),
+    CONSTRAINT chk_products_cost_price CHECK (cost_price IS NULL OR cost_price >= 0),
     CONSTRAINT chk_products_stock_non_negative CHECK (stock_quantity >= 0),
-    CONSTRAINT chk_products_low_stock_non_negative CHECK (low_stock_threshold >= 0)
+    CONSTRAINT chk_products_low_stock_non_negative CHECK (low_stock_threshold >= 0),
+    CONSTRAINT chk_products_status CHECK (status IN ('draft', 'active', 'archived')),
+    CONSTRAINT chk_products_weight CHECK (weight IS NULL OR weight >= 0),
+    CONSTRAINT chk_products_weight_unit CHECK (weight_unit IN ('kg', 'g', 'lb', 'oz'))
 );
 
 CREATE INDEX IF NOT EXISTS idx_products_category_id ON products (category_id);
 CREATE INDEX IF NOT EXISTS idx_products_active_price ON products (is_active, price);
 CREATE INDEX IF NOT EXISTS idx_products_created_at_desc ON products (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_products_featured ON products (is_featured) WHERE is_featured = TRUE AND is_active = TRUE;
+CREATE INDEX IF NOT EXISTS idx_products_status ON products (status);
+CREATE INDEX IF NOT EXISTS idx_products_brand ON products (brand) WHERE brand IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_products_barcode ON products (barcode) WHERE barcode IS NOT NULL;
 
 -- ----------------------------------------------------------------------------
 -- 5. PRODUCT_IMAGES — Multi-image product galleries (1:N with products)
@@ -134,6 +158,38 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_product_images_one_primary
 CREATE INDEX IF NOT EXISTS idx_product_images_product_id ON product_images (product_id, sort_order);
 
 -- ----------------------------------------------------------------------------
+-- 5B. PRODUCT_VARIANTS — Sellable SKU variations (size, color, storage, etc.)
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS product_variants (
+    id                  SERIAL PRIMARY KEY,
+    product_id          INTEGER        NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+    sku                 VARCHAR(64)    NOT NULL UNIQUE,
+    barcode             VARCHAR(64),
+    title               VARCHAR(180)   NOT NULL,
+    option_values       JSONB          NOT NULL DEFAULT '{}'::jsonb,
+    price               NUMERIC(10, 2) NOT NULL,
+    compare_at_price    NUMERIC(10, 2),
+    cost_price          NUMERIC(10, 2),
+    stock_quantity      INTEGER        NOT NULL DEFAULT 0,
+    low_stock_threshold INTEGER        NOT NULL DEFAULT 5,
+    image_url           TEXT,
+    is_active           BOOLEAN        NOT NULL DEFAULT TRUE,
+    sort_order          INTEGER        NOT NULL DEFAULT 0,
+    created_at          TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    updated_at          TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+
+    CONSTRAINT chk_variant_price_non_negative CHECK (price >= 0),
+    CONSTRAINT chk_variant_compare_price CHECK (compare_at_price IS NULL OR compare_at_price >= price),
+    CONSTRAINT chk_variant_cost_price CHECK (cost_price IS NULL OR cost_price >= 0),
+    CONSTRAINT chk_variant_stock_non_negative CHECK (stock_quantity >= 0),
+    CONSTRAINT chk_variant_low_stock_non_negative CHECK (low_stock_threshold >= 0),
+    CONSTRAINT chk_variant_sort_order CHECK (sort_order >= 0)
+);
+
+CREATE INDEX IF NOT EXISTS idx_product_variants_product_id ON product_variants (product_id, sort_order);
+CREATE INDEX IF NOT EXISTS idx_product_variants_sku ON product_variants (sku);
+
+-- ----------------------------------------------------------------------------
 -- 6. CARTS — Persistent active cart container (1:1 with users)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS carts (
@@ -144,22 +200,31 @@ CREATE TABLE IF NOT EXISTS carts (
 );
 
 -- ----------------------------------------------------------------------------
--- 7. CART_ITEMS — Junction table resolving M:N between carts and products
+-- 7. CART_ITEMS — Junction table resolving M:N between carts and products/variants
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS cart_items (
     id              SERIAL PRIMARY KEY,
     cart_id         INTEGER      NOT NULL REFERENCES carts(id) ON DELETE CASCADE,
     product_id      INTEGER      NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+    variant_id      INTEGER      REFERENCES product_variants(id) ON DELETE CASCADE,
     quantity        INTEGER      NOT NULL,
     created_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
 
-    CONSTRAINT uq_cart_items_cart_product UNIQUE (cart_id, product_id),
     CONSTRAINT chk_cart_items_quantity_positive CHECK (quantity > 0)
 );
 
+CREATE UNIQUE INDEX IF NOT EXISTS uq_cart_items_cart_product_no_variant
+    ON cart_items (cart_id, product_id)
+    WHERE variant_id IS NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_cart_items_cart_product_variant
+    ON cart_items (cart_id, product_id, variant_id)
+    WHERE variant_id IS NOT NULL;
+
 CREATE INDEX IF NOT EXISTS idx_cart_items_cart_id ON cart_items (cart_id);
 CREATE INDEX IF NOT EXISTS idx_cart_items_product_id ON cart_items (product_id);
+CREATE INDEX IF NOT EXISTS idx_cart_items_variant_id ON cart_items (variant_id);
 
 -- ----------------------------------------------------------------------------
 -- 8. ORDERS — Immutable customer order headers with shipping address snapshot
@@ -193,15 +258,18 @@ CREATE INDEX IF NOT EXISTS idx_orders_status_created ON orders (status, created_
 -- 9. ORDER_ITEMS — Frozen order line items (ON DELETE RESTRICT protects history)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS order_items (
-    id                      SERIAL PRIMARY KEY,
-    order_id                INTEGER        NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
-    product_id              INTEGER        NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
-    product_name_snapshot   VARCHAR(180)   NOT NULL,
-    product_sku_snapshot    VARCHAR(64)    NOT NULL,
-    product_image_snapshot  TEXT,
-    unit_price_snapshot     NUMERIC(10, 2) NOT NULL,
-    quantity                INTEGER        NOT NULL,
-    line_total              NUMERIC(10, 2) NOT NULL,
+    id                       SERIAL PRIMARY KEY,
+    order_id                 INTEGER        NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+    product_id               INTEGER        NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+    variant_id               INTEGER        REFERENCES product_variants(id) ON DELETE SET NULL,
+    product_name_snapshot    VARCHAR(180)   NOT NULL,
+    product_sku_snapshot     VARCHAR(64)    NOT NULL,
+    variant_title_snapshot   VARCHAR(180),
+    variant_options_snapshot JSONB,
+    product_image_snapshot   TEXT,
+    unit_price_snapshot      NUMERIC(10, 2) NOT NULL,
+    quantity                 INTEGER        NOT NULL,
+    line_total               NUMERIC(10, 2) NOT NULL,
 
     CONSTRAINT chk_order_items_price_non_negative CHECK (unit_price_snapshot >= 0),
     CONSTRAINT chk_order_items_quantity_positive CHECK (quantity > 0),
@@ -210,6 +278,7 @@ CREATE TABLE IF NOT EXISTS order_items (
 
 CREATE INDEX IF NOT EXISTS idx_order_items_order_id ON order_items (order_id);
 CREATE INDEX IF NOT EXISTS idx_order_items_product_id ON order_items (product_id);
+CREATE INDEX IF NOT EXISTS idx_order_items_variant_id ON order_items (variant_id);
 
 -- ----------------------------------------------------------------------------
 -- 10. PAYMENTS — COD or Simulated Demo Payment record (1:1 with orders)
@@ -300,7 +369,7 @@ DECLARE
     tbl TEXT;
 BEGIN
     FOREACH tbl IN ARRAY ARRAY[
-        'users', 'addresses', 'categories', 'products',
+        'users', 'addresses', 'categories', 'products', 'product_variants',
         'carts', 'cart_items', 'orders', 'payments', 'reviews', 'store_settings'
     ]
     LOOP

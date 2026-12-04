@@ -23,6 +23,35 @@ export const updateInventoryValidator = [
   validateRequest,
 ];
 
+export const bulkProductStatusValidator = [
+  body('productIds')
+    .isArray({ min: 1 })
+    .withMessage('Select at least one product'),
+  body('productIds.*')
+    .isInt({ min: 1 })
+    .withMessage('Each productId must be a positive integer')
+    .toInt(),
+  body('status')
+    .isIn(['draft', 'active', 'archived'])
+    .withMessage('status must be one of: draft, active, archived'),
+  validateRequest,
+];
+
+export const bulkProductCategoryValidator = [
+  body('productIds')
+    .isArray({ min: 1 })
+    .withMessage('Select at least one product'),
+  body('productIds.*')
+    .isInt({ min: 1 })
+    .withMessage('Each productId must be a positive integer')
+    .toInt(),
+  body('categoryId')
+    .isInt({ min: 1 })
+    .withMessage('Valid categoryId is required')
+    .toInt(),
+  validateRequest,
+];
+
 export const updateCustomerStatusValidator = [
   param('id').isInt({ min: 1 }).withMessage('Valid customer ID is required'),
   body('isActive').isBoolean().withMessage('isActive must be a boolean (true or false)'),

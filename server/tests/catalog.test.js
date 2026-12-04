@@ -44,9 +44,10 @@ describe('Phase 5 — Categories, Products & Reviews API', () => {
       await query('DELETE FROM categories WHERE id = $1', [tempCategoryId]);
     }
     if (softDeletedProductId) {
-      await query('UPDATE products SET is_active = TRUE, deleted_at = NULL WHERE id = $1', [
-        softDeletedProductId,
-      ]);
+      await query(
+        "UPDATE products SET status = 'active', is_active = TRUE, deleted_at = NULL WHERE id = $1",
+        [softDeletedProductId]
+      );
     }
   });
 

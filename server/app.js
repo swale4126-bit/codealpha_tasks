@@ -1,3 +1,5 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -18,22 +20,33 @@ import orderRoutes from './routes/orderRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
 import settingsRoutes from './routes/settingsRoutes.js';
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const UPLOADS_DIR = path.resolve(__dirname, 'uploads');
+
 const app = express();
 
 // Security & HTTP middleware
-app.use(helmet());
+app.use(
+  helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+  })
+);
 app.use(
   cors({
     origin: env.clientUrl,
     credentials: true,
   })
 );
+app.use('/api/admin/uploads', express.json({ limit: '4mb' }));
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true }));
 
 if (env.nodeEnv !== 'test' && !process.env.NODE_TEST_CONTEXT) {
   app.use(morgan('dev'));
 }
+
+// Serve locally uploaded product images cleanly
+app.use('/uploads', express.static(UPLOADS_DIR));
 
 app.use('/api', apiRateLimiter);
 

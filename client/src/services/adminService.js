@@ -21,6 +21,30 @@ export async function getAdminProducts(params = {}) {
   };
 }
 
+export async function getAdminProductDetail(productId) {
+  const response = await api.get(`/admin/products/${productId}`);
+  return response.data.data.product;
+}
+
+export async function bulkUpdateProductStatus(productIds, status) {
+  const response = await api.patch('/admin/products/bulk-status', { productIds, status });
+  return response.data;
+}
+
+export async function bulkAssignProductCategory(productIds, categoryId) {
+  const response = await api.patch('/admin/products/bulk-category', { productIds, categoryId });
+  return response.data;
+}
+
+export async function uploadProductImageFile({ fileName, mimeType, dataBase64 }) {
+  const response = await api.post('/admin/uploads/product-image', {
+    fileName,
+    mimeType,
+    dataBase64,
+  });
+  return response.data.data;
+}
+
 export async function getAdminOrders(params = {}) {
   const response = await api.get('/admin/orders', { params });
   return {

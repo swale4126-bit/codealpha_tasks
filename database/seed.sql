@@ -17,6 +17,7 @@ TRUNCATE TABLE
     orders,
     cart_items,
     carts,
+    product_variants,
     product_images,
     products,
     categories,
@@ -296,5 +297,46 @@ INSERT INTO reviews (user_id, product_id, rating, title, comment) VALUES
 (2, 10, 4, 'Clean minimalist design', 'Looks far more expensive than its price tag. The leather strap broke in comfortably after three days.'),
 (2, 5, 5, 'Warm, glare-free desk light', 'Zero flicker and the brass accents look great on a walnut desk.'),
 (3, 12, 5, 'Ice stays frozen overnight', 'Simple, rugged, and never leaks in my gym bag.');
+
+-- ----------------------------------------------------------------------------
+-- 12. BRANDS & SHOWCASE PRODUCT VARIANTS
+-- ----------------------------------------------------------------------------
+UPDATE products
+SET brand = CASE sku
+    WHEN 'KM-AUD-001' THEN 'KoraSound'
+    WHEN 'KM-AUD-002' THEN 'KoraSound'
+    WHEN 'KM-TEC-001' THEN 'TactilePro'
+    WHEN 'KM-TEC-002' THEN 'ErgoLift'
+    WHEN 'KM-HOM-001' THEN 'Solis Studio'
+    WHEN 'KM-HOM-002' THEN 'Terra Craft'
+    WHEN 'KM-KIT-001' THEN 'KoraHome'
+    WHEN 'KM-KIT-002' THEN 'KoraHome'
+    WHEN 'KM-FAS-001' THEN 'Nomad Carry'
+    WHEN 'KM-FAS-002' THEN 'Aether Time'
+    WHEN 'KM-FIT-001' THEN 'FlowGround'
+    WHEN 'KM-FIT-002' THEN 'HydroCore'
+    ELSE brand
+END;
+
+INSERT INTO product_variants (
+    product_id, sku, barcode, title, option_values, price, compare_at_price,
+    cost_price, stock_quantity, low_stock_threshold, is_active, sort_order
+) VALUES
+(3, 'KM-TEC-001-BRN', '890100100301', 'Slate Gray / Tactile Brown', '{"Finish":"Slate Gray","Switches":"Tactile Brown"}'::jsonb, 145.00, 169.00, 82.00, 11, 4, TRUE, 0),
+(3, 'KM-TEC-001-RED', '890100100302', 'Slate Gray / Linear Red', '{"Finish":"Slate Gray","Switches":"Linear Red"}'::jsonb, 145.00, 169.00, 82.00, 8, 4, TRUE, 1),
+(9, 'KM-FAS-001-BLK', '890100100901', 'Obsidian Black / 22L', '{"Color":"Obsidian Black","Capacity":"22L"}'::jsonb, 134.00, 155.00, 74.00, 10, 3, TRUE, 0),
+(9, 'KM-FAS-001-OLV', '890100100902', 'Moss Olive / 22L', '{"Color":"Moss Olive","Capacity":"22L"}'::jsonb, 134.00, 155.00, 74.00, 6, 3, TRUE, 1);
+
+UPDATE products
+SET has_variants = TRUE,
+    cost_price = 82.00,
+    variant_options = '[{"name":"Finish","values":["Slate Gray"]},{"name":"Switches","values":["Tactile Brown","Linear Red"]}]'::jsonb
+WHERE id = 3;
+
+UPDATE products
+SET has_variants = TRUE,
+    cost_price = 74.00,
+    variant_options = '[{"name":"Color","values":["Obsidian Black","Moss Olive"]},{"name":"Capacity","values":["22L"]}]'::jsonb
+WHERE id = 9;
 
 COMMIT;

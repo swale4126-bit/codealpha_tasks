@@ -7,7 +7,11 @@ export default function CartItemRow({ item, onUpdateQuantity, onRemove, compact 
   const { formatMoney } = useSettings();
 
   return (
-    <div className={`flex items-center gap-3.5 ${compact ? 'py-3' : 'border-b border-stone-200 py-4 last:border-b-0'}`}>
+    <div
+      className={`flex items-center gap-3.5 ${
+        compact ? 'py-3' : 'border-b border-stone-200 py-4 last:border-b-0'
+      }`}
+    >
       <Link
         to={`/products/${item.slug}`}
         className="h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-stone-200 bg-stone-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
@@ -22,12 +26,14 @@ export default function CartItemRow({ item, onUpdateQuantity, onRemove, compact 
         >
           {item.name}
         </Link>
+        {item.variantTitle && (
+          <p className="mt-0.5 text-xs font-medium text-brand-700">{item.variantTitle}</p>
+        )}
         <p className="mt-0.5 text-xs tabular-nums text-slate-500">
           {formatMoney(item.price)} each
         </p>
 
         <div className="mt-2 flex items-center gap-3">
-          {/* Quantity Controls */}
           <div className="inline-flex h-8 items-center rounded-lg border border-stone-200 bg-white">
             <button
               type="button"

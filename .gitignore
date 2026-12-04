@@ -35,6 +35,10 @@ pids/
 coverage/
 .nyc_output/
 
+# Uploaded runtime media
+server/uploads/*
+!server/uploads/.gitkeep
+
 # Editor & OS metadata
 .vscode/*
 !.vscode/extensions.json

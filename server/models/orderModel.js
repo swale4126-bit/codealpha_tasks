@@ -7,6 +7,9 @@ function mapOrderItem(row) {
   return {
     id: row.id,
     productId: row.product_id,
+    variantId: row.variant_id || null,
+    variantTitle: row.variant_title_snapshot || null,
+    variantOptions: row.variant_options_snapshot || null,
     productName: row.product_name_snapshot,
     sku: row.product_sku_snapshot,
     primaryImage: row.product_image_snapshot,
@@ -59,6 +62,45 @@ export function generateOrderNumber(prefix = 'KM') {
   return `${cleanPrefix}-${year}-${rand}`;
 }
 
+/**
+ * Shared atomic helper used by both customer and admin cancellation flows
+ * to restore variant-level and product-level stock accurately.
+ */
+export async function restoreOrderInventory(client, orderId) {
+  const itemsRes = await client.query(
+    `SELECT product_id, variant_id, quantity FROM order_items WHERE order_id = $1`,
+    [orderId]
+  );
+
+  for (const item of itemsRes.rows) {
+    if (item.variant_id) {
+      await client.query(
+        `UPDATE product_variants
+         SET stock_quantity = stock_quantity + $1, updated_at = NOW()
+         WHERE id = $2`,
+        [item.quantity, item.variant_id]
+      );
+      await client.query(
+        `UPDATE products
+         SET stock_quantity = COALESCE(
+               (SELECT SUM(stock_quantity) FROM product_variants WHERE product_id = $1 AND is_active = TRUE),
+               stock_quantity
+             ),
+             updated_at = NOW()
+         WHERE id = $1`,
+        [item.product_id]
+      );
+    } else {
+      await client.query(
+        `UPDATE products
+         SET stock_quantity = stock_quantity + $1, updated_at = NOW()
+         WHERE id = $2`,
+        [item.quantity, item.product_id]
+      );
+    }
+  }
+}
+
 export async function createOrderFromCart({
   userId,
   shippingAddress,
@@ -75,10 +117,9 @@ export async function createOrderFromCart({
       throw new AppError(400, 'Simulated Demo Card payment is currently disabled in store settings.');
     }
 
-    // 1. Fetch user's cart with row lock on cart items
     const cartId = await getOrCreateCartId(userId, client);
     const cartItemsRes = await client.query(
-      `SELECT ci.id, ci.product_id, ci.quantity
+      `SELECT ci.id, ci.product_id, ci.variant_id, ci.quantity
        FROM cart_items ci
        WHERE ci.cart_id = $1
        ORDER BY ci.id ASC`,
@@ -92,10 +133,9 @@ export async function createOrderFromCart({
     const orderLines = [];
     let rawSubtotal = 0;
 
-    // 2. Lock products and verify live inventory
     for (const item of cartItemsRes.rows) {
       const prodRes = await client.query(
-        `SELECT id, name, sku, price, stock_quantity, is_active, deleted_at
+        `SELECT id, name, sku, price, stock_quantity, status, is_active, deleted_at, has_variants
          FROM products
          WHERE id = $1
          FOR UPDATE`,
@@ -103,22 +143,75 @@ export async function createOrderFromCart({
       );
 
       const product = prodRes.rows[0];
-      if (!product || !product.is_active || product.deleted_at !== null) {
-        throw new AppError(400, `One or more products in your cart are no longer available.`);
+      if (!product || product.status !== 'active' || !product.is_active || product.deleted_at !== null) {
+        throw new AppError(400, 'One or more products in your cart are no longer available.');
       }
 
-      if (product.stock_quantity < item.quantity) {
-        throw new AppError(
-          400,
-          `Insufficient stock for "${product.name}". Only ${product.stock_quantity} available.`
+      let lineSku = product.sku;
+      let linePrice = Number(product.price);
+      let lineVariantId = null;
+      let lineVariantTitle = null;
+      let lineVariantOptions = null;
+      let lineImageOverride = null;
+
+      if (item.variant_id) {
+        const varRes = await client.query(
+          `SELECT id, sku, title, option_values, price, stock_quantity, image_url, is_active
+           FROM product_variants
+           WHERE id = $1 AND product_id = $2
+           FOR UPDATE`,
+          [item.variant_id, product.id]
+        );
+        const variant = varRes.rows[0];
+        if (!variant || !variant.is_active) {
+          throw new AppError(400, `A selected option for "${product.name}" is no longer available.`);
+        }
+        if (variant.stock_quantity < item.quantity) {
+          throw new AppError(
+            400,
+            `Insufficient stock for "${product.name} (${variant.title})". Only ${variant.stock_quantity} available.`
+          );
+        }
+
+        await client.query(
+          `UPDATE product_variants SET stock_quantity = stock_quantity - $1 WHERE id = $2`,
+          [item.quantity, variant.id]
+        );
+        await client.query(
+          `UPDATE products
+           SET stock_quantity = COALESCE(
+                 (SELECT SUM(stock_quantity) FROM product_variants WHERE product_id = $1 AND is_active = TRUE),
+                 0
+               )
+           WHERE id = $1`,
+          [product.id]
+        );
+
+        lineSku = variant.sku;
+        linePrice = Number(variant.price);
+        lineVariantId = variant.id;
+        lineVariantTitle = variant.title;
+        lineVariantOptions = variant.option_values || null;
+        lineImageOverride = variant.image_url || null;
+      } else {
+        if (product.has_variants) {
+          throw new AppError(
+            400,
+            `Please remove "${product.name}" from your cart and select a variant option before checking out.`
+          );
+        }
+        if (product.stock_quantity < item.quantity) {
+          throw new AppError(
+            400,
+            `Insufficient stock for "${product.name}". Only ${product.stock_quantity} available.`
+          );
+        }
+
+        await client.query(
+          `UPDATE products SET stock_quantity = stock_quantity - $1 WHERE id = $2`,
+          [item.quantity, product.id]
         );
       }
-
-      // Deduct stock quantity atomically
-      await client.query(
-        `UPDATE products SET stock_quantity = stock_quantity - $1 WHERE id = $2`,
-        [item.quantity, product.id]
-      );
 
       const imgRes = await client.query(
         `SELECT image_url
@@ -129,26 +222,26 @@ export async function createOrderFromCart({
         [product.id]
       );
 
-      const unitPrice = Number(product.price);
-      const lineTotal = Number((unitPrice * item.quantity).toFixed(2));
+      const lineTotal = Number((linePrice * item.quantity).toFixed(2));
       rawSubtotal += lineTotal;
 
       orderLines.push({
         productId: product.id,
+        variantId: lineVariantId,
+        variantTitle: lineVariantTitle,
+        variantOptions: lineVariantOptions,
         name: product.name,
-        sku: product.sku,
-        primaryImage: imgRes.rows[0]?.image_url || null,
-        unitPrice,
+        sku: lineSku,
+        primaryImage: lineImageOverride || imgRes.rows[0]?.image_url || null,
+        unitPrice: linePrice,
         quantity: item.quantity,
         lineTotal,
       });
     }
 
-    // 3. Compute immutable order totals using authoritative store settings
     const { subtotal, shippingFee, taxAmount, totalAmount } = calculateTotals(rawSubtotal, settings);
     const orderNumber = generateOrderNumber(settings.orderNumberPrefix);
 
-    // 4. Insert order header record
     const orderRes = await client.query(
       `INSERT INTO orders (
          order_number, user_id, status, subtotal, shipping_fee, tax_amount, total_amount,
@@ -170,22 +263,26 @@ export async function createOrderFromCart({
     );
     const order = orderRes.rows[0];
 
-    // 5. Insert frozen order items
     const insertedItems = [];
     for (const line of orderLines) {
       const itemRes = await client.query(
         `INSERT INTO order_items (
-           order_id, product_id, product_name_snapshot, product_sku_snapshot,
-           product_image_snapshot, unit_price_snapshot, quantity, line_total
+           order_id, product_id, variant_id, product_name_snapshot, product_sku_snapshot,
+           variant_title_snapshot, variant_options_snapshot, product_image_snapshot,
+           unit_price_snapshot, quantity, line_total
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-         RETURNING id, product_id, product_name_snapshot, product_sku_snapshot,
-                   product_image_snapshot, unit_price_snapshot, quantity, line_total`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11)
+         RETURNING id, product_id, variant_id, product_name_snapshot, product_sku_snapshot,
+                   variant_title_snapshot, variant_options_snapshot, product_image_snapshot,
+                   unit_price_snapshot, quantity, line_total`,
         [
           order.id,
           line.productId,
+          line.variantId,
           line.name,
           line.sku,
+          line.variantTitle,
+          line.variantOptions ? JSON.stringify(line.variantOptions) : null,
           line.primaryImage,
           line.unitPrice,
           line.quantity,
@@ -195,12 +292,9 @@ export async function createOrderFromCart({
       insertedItems.push(mapOrderItem(itemRes.rows[0]));
     }
 
-    // 6. Insert payment record
     const isSimulatedPaid = paymentMethod === 'simulated_card';
     const paymentStatus = isSimulatedPaid ? 'simulated_paid' : 'pending';
-    const transactionRef = isSimulatedPaid
-      ? `SIM-${orderNumber}`
-      : `COD-${orderNumber}`;
+    const transactionRef = isSimulatedPaid ? `SIM-${orderNumber}` : `COD-${orderNumber}`;
     const paidAt = isSimulatedPaid ? new Date() : null;
 
     const paymentRes = await client.query(
@@ -214,13 +308,11 @@ export async function createOrderFromCart({
     );
     const payment = mapPayment(paymentRes.rows[0]);
 
-    // If payment was simulated as paid right away, advance order status from 'pending' to 'confirmed'
     if (isSimulatedPaid) {
       await client.query(`UPDATE orders SET status = 'confirmed' WHERE id = $1`, [order.id]);
       order.status = 'confirmed';
     }
 
-    // 7. Clear user's cart items
     await client.query(`DELETE FROM cart_items WHERE cart_id = $1`, [cartId]);
 
     return mapOrder(order, insertedItems, payment);
@@ -327,7 +419,6 @@ export async function findOrderById(orderId, userId = null) {
 
 export async function cancelOrderForUser(orderId, userId) {
   await withTransaction(async (client) => {
-    // 1. Lock order row
     const orderRes = await client.query(
       `SELECT o.id, o.status, o.user_id
        FROM orders o
@@ -348,26 +439,13 @@ export async function cancelOrderForUser(orderId, userId) {
       );
     }
 
-    // 2. Restore inventory for all items in order
-    const itemsRes = await client.query(
-      `SELECT product_id, quantity FROM order_items WHERE order_id = $1`,
-      [orderId]
-    );
+    await restoreOrderInventory(client, orderId);
 
-    for (const item of itemsRes.rows) {
-      await client.query(
-        `UPDATE products SET stock_quantity = stock_quantity + $1 WHERE id = $2`,
-        [item.quantity, item.product_id]
-      );
-    }
-
-    // 3. Mark order as cancelled
     await client.query(
       `UPDATE orders SET status = 'cancelled', updated_at = NOW() WHERE id = $1`,
       [orderId]
     );
 
-    // 4. Update payment status if needed (refunded if simulated_paid)
     await client.query(
       `UPDATE payments
        SET payment_status = CASE WHEN payment_status = 'simulated_paid' THEN 'refunded' ELSE 'failed' END,

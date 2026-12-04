@@ -1,9 +1,20 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Boxes, Edit2, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
-import { createProduct, deleteProduct, updateProduct } from '../../services/productService.js';
+import { Boxes, Edit2, Layers, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
+import {
+  createProduct,
+  deleteProduct,
+  getCatalogBrands,
+  updateProduct,
+} from '../../services/productService.js';
 import { getCategories } from '../../services/categoryService.js';
-import { getAdminProducts, updateAdminProductInventory } from '../../services/adminService.js';
+import {
+  bulkAssignProductCategory,
+  bulkUpdateProductStatus,
+  getAdminProductDetail,
+  getAdminProducts,
+  updateAdminProductInventory,
+} from '../../services/adminService.js';
 import useToast from '../../hooks/useToast.js';
 import useDebounce from '../../hooks/useDebounce.js';
 import useSettings from '../../hooks/useSettings.js';
@@ -11,25 +22,11 @@ import { extractApiError } from '../../utils/formatters.js';
 import Badge from '../../components/common/Badge.jsx';
 import Button from '../../components/common/Button.jsx';
 import ConfirmDialog from '../../components/common/ConfirmDialog.jsx';
-import { Input, Select, Textarea } from '../../components/common/FormField.jsx';
+import { Input, Select } from '../../components/common/FormField.jsx';
 import Pagination from '../../components/common/Pagination.jsx';
 import SafeImage from '../../components/common/SafeImage.jsx';
 import { EmptyState, ErrorState, LoadingSpinner } from '../../components/common/StateBlocks.jsx';
-
-const INITIAL_FORM = {
-  name: '',
-  categoryId: '',
-  sku: '',
-  price: '',
-  compareAtPrice: '',
-  stockQuantity: '20',
-  lowStockThreshold: '5',
-  shortDescription: '',
-  description: '',
-  primaryImage: '',
-  isFeatured: false,
-  isActive: true,
-};
+import ProductFormModal from '../../components/admin/ProductFormModal.jsx';
 
 export default function AdminProductsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -37,6 +34,7 @@ export default function AdminProductsPage() {
   const { formatMoney } = useSettings();
 
   const [categories, setCategories] = useState([]);
+  const [brands, setBrands] = useState([]);
   const [products, setProducts] = useState([]);
   const [meta, setMeta] = useState({ page: 1, limit: 12, total: 0, totalPages: 1 });
   const [loading, setLoading] = useState(true);
@@ -45,14 +43,20 @@ export default function AdminProductsPage() {
   const [searchTerm, setSearchTerm] = useState('');
   const debouncedSearch = useDebounce(searchTerm, 350);
   const [selectedCategory, setSelectedCategory] = useState('');
+  const [selectedBrand, setSelectedBrand] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [lowStockOnly, setLowStockOnly] = useState(searchParams.get('lowStock') === 'true');
   const [page, setPage] = useState(1);
 
+  // Bulk selection state
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [bulkCategoryId, setBulkCategoryId] = useState('');
+  const [bulkBusy, setBulkBusy] = useState(false);
+
   // Modal states
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState(null);
-  const [formData, setFormData] = useState(INITIAL_FORM);
+  const [loadingEditId, setLoadingEditId] = useState(null);
   const [submitting, setSubmitting] = useState(false);
 
   // Delete modal
@@ -64,11 +68,23 @@ export default function AdminProductsPage() {
   const [restockQuantity, setRestockQuantity] = useState('');
   const [restocking, setRestocking] = useState(false);
 
-  useEffect(() => {
+  const loadTaxonomy = useCallback(() => {
     getCategories()
-      .then(setCategories)
+      .then((cats) => {
+        setCategories(cats);
+        if (cats[0]?.id) {
+          setBulkCategoryId((prev) => prev || String(cats[0].id));
+        }
+      })
+      .catch(() => {});
+    getCatalogBrands()
+      .then(setBrands)
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    loadTaxonomy();
+  }, [loadTaxonomy]);
 
   const loadProducts = useCallback(async () => {
     setLoading(true);
@@ -77,6 +93,7 @@ export default function AdminProductsPage() {
       const res = await getAdminProducts({
         search: debouncedSearch || undefined,
         category: selectedCategory || undefined,
+        brand: selectedBrand || undefined,
         status: statusFilter,
         lowStock: lowStockOnly ? 'true' : undefined,
         page,
@@ -84,12 +101,13 @@ export default function AdminProductsPage() {
       });
       setProducts(res.products);
       setMeta(res.meta);
+      setSelectedIds([]);
     } catch (err) {
       setError(extractApiError(err, 'Failed to load products.'));
     } finally {
       setLoading(false);
     }
-  }, [debouncedSearch, selectedCategory, statusFilter, lowStockOnly, page]);
+  }, [debouncedSearch, selectedCategory, selectedBrand, statusFilter, lowStockOnly, page]);
 
   useEffect(() => {
     loadProducts();
@@ -97,72 +115,40 @@ export default function AdminProductsPage() {
 
   const handleOpenAdd = () => {
     setEditingProduct(null);
-    setFormData({
-      ...INITIAL_FORM,
-      categoryId: categories[0]?.id ? String(categories[0].id) : '',
-    });
     setIsFormOpen(true);
   };
 
-  const handleOpenEdit = (p) => {
-    setEditingProduct(p);
-    setFormData({
-      name: p.name,
-      categoryId: String(p.category.id),
-      sku: p.sku,
-      price: String(p.price),
-      compareAtPrice: p.compareAtPrice ? String(p.compareAtPrice) : '',
-      stockQuantity: String(p.stockQuantity),
-      lowStockThreshold: String(p.lowStockThreshold),
-      shortDescription: p.shortDescription || '',
-      description: p.description || '',
-      primaryImage: p.primaryImage || '',
-      isFeatured: Boolean(p.isFeatured),
-      isActive: Boolean(p.isActive),
-    });
-    setIsFormOpen(true);
+  const handleOpenEdit = async (p) => {
+    setLoadingEditId(p.id);
+    try {
+      const fullProduct = await getAdminProductDetail(p.id);
+      setEditingProduct(fullProduct);
+      setIsFormOpen(true);
+    } catch (err) {
+      toast.error(extractApiError(err, 'Could not load full product details.'));
+    } finally {
+      setLoadingEditId(null);
+    }
   };
 
-  const handleSaveProduct = async (e) => {
-    e.preventDefault();
+  const handleSaveProduct = async (payload) => {
     setSubmitting(true);
     try {
-      const payload = {
-        name: formData.name.trim(),
-        categoryId: Number(formData.categoryId),
-        sku: formData.sku.trim(),
-        price: parseFloat(formData.price),
-        compareAtPrice: formData.compareAtPrice ? parseFloat(formData.compareAtPrice) : null,
-        stockQuantity: parseInt(formData.stockQuantity, 10),
-        lowStockThreshold: parseInt(formData.lowStockThreshold, 10) || 5,
-        shortDescription: formData.shortDescription.trim() || null,
-        description: formData.description.trim(),
-        isFeatured: formData.isFeatured,
-        isActive: formData.isActive,
-      };
-
-      const trimmedImage = formData.primaryImage.trim();
-      const imageChanged = !editingProduct || trimmedImage !== (editingProduct.primaryImage || '');
-      if (imageChanged && trimmedImage) {
-        payload.images = [
-          {
-            imageUrl: trimmedImage,
-            altText: formData.name.trim(),
-            isPrimary: true,
-          },
-        ];
-      }
-
       if (editingProduct) {
         await updateProduct(editingProduct.id, payload);
-        toast.success(`Product "${formData.name}" updated successfully.`);
+        toast.success(`Product "${payload.name}" updated successfully.`);
       } else {
         await createProduct(payload);
-        toast.success(`Product "${formData.name}" published to catalog.`);
+        toast.success(
+          payload.status === 'draft'
+            ? `Draft "${payload.name}" saved.`
+            : `Product "${payload.name}" published to catalog.`
+        );
       }
 
       setIsFormOpen(false);
       loadProducts();
+      loadTaxonomy();
     } catch (err) {
       toast.error(extractApiError(err, 'Failed to save product.'));
     } finally {
@@ -215,16 +201,62 @@ export default function AdminProductsPage() {
     setSearchParams(next);
   };
 
+  const toggleRowSelection = (id) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const allOnPageSelected =
+    products.length > 0 && products.every((p) => selectedIds.includes(p.id));
+
+  const toggleSelectAll = () => {
+    if (allOnPageSelected) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(products.map((p) => p.id));
+    }
+  };
+
+  const handleBulkStatus = async (targetStatus) => {
+    if (selectedIds.length === 0) return;
+    setBulkBusy(true);
+    try {
+      const res = await bulkUpdateProductStatus(selectedIds, targetStatus);
+      toast.success(res.message);
+      loadProducts();
+    } catch (err) {
+      toast.error(extractApiError(err, 'Bulk status update failed.'));
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const handleBulkCategory = async () => {
+    if (selectedIds.length === 0 || !bulkCategoryId) return;
+    setBulkBusy(true);
+    try {
+      const res = await bulkAssignProductCategory(selectedIds, Number(bulkCategoryId));
+      toast.success(res.message);
+      loadProducts();
+      loadTaxonomy();
+    } catch (err) {
+      toast.error(extractApiError(err, 'Bulk category assignment failed.'));
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
-            Product Management
+            Product &amp; Catalog Management
           </h1>
           <p className="mt-1 text-xs text-slate-500">
-            Manage active &amp; archived products, pricing, SKUs, and warehouse inventory.
+            Manage active, draft &amp; archived products, multi-variant SKUs, images, cost &amp; stock.
           </p>
         </div>
         <div className="flex items-center gap-2.5">
@@ -240,7 +272,7 @@ export default function AdminProductsPage() {
       </div>
 
       {/* Filter & Search Bar */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <Input
           type="search"
           value={searchTerm}
@@ -248,7 +280,7 @@ export default function AdminProductsPage() {
             setSearchTerm(e.target.value);
             setPage(1);
           }}
-          placeholder="Search by name or SKU..."
+          placeholder="Search name, SKU, barcode, brand..."
           aria-label="Search products"
           leftIcon={<Search className="h-4 w-4" />}
           inputClassName="h-9 text-xs shadow-xs"
@@ -266,7 +298,24 @@ export default function AdminProductsPage() {
           <option value="">All Categories</option>
           {categories.map((c) => (
             <option key={c.id} value={c.slug}>
-              {c.name} ({c.productCount || 0})
+              {c.parentName ? `${c.parentName} -> ${c.name}` : c.name} ({c.productCount || 0})
+            </option>
+          ))}
+        </Select>
+
+        <Select
+          value={selectedBrand}
+          aria-label="Filter by brand"
+          onChange={(e) => {
+            setSelectedBrand(e.target.value);
+            setPage(1);
+          }}
+          selectClassName="h-9 text-xs font-medium shadow-xs"
+        >
+          <option value="">All Brands</option>
+          {brands.map((b) => (
+            <option key={b} value={b}>
+              {b}
             </option>
           ))}
         </Select>
@@ -280,8 +329,9 @@ export default function AdminProductsPage() {
           }}
           selectClassName="h-9 text-xs font-medium shadow-xs"
         >
-          <option value="all">All Statuses (Active &amp; Archived)</option>
+          <option value="all">All Statuses</option>
           <option value="active">Active Only</option>
+          <option value="draft">Drafts Only</option>
           <option value="archived">Archived Only</option>
         </Select>
 
@@ -295,6 +345,67 @@ export default function AdminProductsPage() {
           Low-stock alerts only
         </label>
       </div>
+
+      {/* Contextual Bulk Action Bar */}
+      {selectedIds.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-brand-200 bg-brand-50/75 px-4 py-3 text-xs">
+          <span className="font-bold text-brand-900">
+            {selectedIds.length} product(s) selected
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={bulkBusy}
+              onClick={() => handleBulkStatus('active')}
+            >
+              Set Active
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={bulkBusy}
+              onClick={() => handleBulkStatus('draft')}
+            >
+              Move to Draft
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={bulkBusy}
+              onClick={() => handleBulkStatus('archived')}
+            >
+              Archive
+            </Button>
+
+            <div className="flex items-center gap-1.5 border-l border-brand-200 pl-2">
+              <Select
+                value={bulkCategoryId}
+                onChange={(e) => setBulkCategoryId(e.target.value)}
+                aria-label="Bulk target category"
+                selectClassName="h-8 text-xs"
+              >
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.parentName ? `${c.parentName} -> ${c.name}` : c.name}
+                  </option>
+                ))}
+              </Select>
+              <Button size="sm" disabled={bulkBusy || !bulkCategoryId} onClick={handleBulkCategory}>
+                Assign Category
+              </Button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setSelectedIds([])}
+              className="cursor-pointer px-2 font-semibold text-slate-600 hover:text-slate-900"
+            >
+              Clear
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Products Table */}
       {loading ? (
@@ -312,6 +423,7 @@ export default function AdminProductsPage() {
               onClick={() => {
                 setSearchTerm('');
                 setSelectedCategory('');
+                setSelectedBrand('');
                 setStatusFilter('all');
                 toggleLowStock(false);
               }}
@@ -326,9 +438,18 @@ export default function AdminProductsPage() {
             <table className="w-full text-left text-xs">
               <thead className="border-b border-stone-200 bg-stone-50/75 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                 <tr>
+                  <th className="w-10 px-4 py-3">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all products on page"
+                      checked={allOnPageSelected}
+                      onChange={toggleSelectAll}
+                      className="h-4 w-4 rounded border-stone-300 text-brand-600 focus:ring-brand-500"
+                    />
+                  </th>
                   <th className="px-4 py-3">Product</th>
                   <th className="px-4 py-3">Category</th>
-                  <th className="px-4 py-3">Price</th>
+                  <th className="px-4 py-3">Price / Cost</th>
                   <th className="px-4 py-3">Stock</th>
                   <th className="px-4 py-3">Status</th>
                   <th className="px-4 py-3 text-right">Actions</th>
@@ -338,30 +459,70 @@ export default function AdminProductsPage() {
                 {products.map((p) => {
                   const outOfStock = p.stockQuantity <= 0;
                   const lowStock = !outOfStock && p.stockQuantity <= p.lowStockThreshold;
+                  const statusBadge =
+                    p.status === 'active'
+                      ? { variant: 'success', label: 'Active' }
+                      : p.status === 'draft'
+                        ? { variant: 'warning', label: 'Draft' }
+                        : { variant: 'neutral', label: 'Archived' };
 
                   return (
                     <tr key={p.id} className="transition-colors hover:bg-stone-50/60">
+                      <td className="px-4 py-3">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${p.name}`}
+                          checked={selectedIds.includes(p.id)}
+                          onChange={() => toggleRowSelection(p.id)}
+                          className="h-4 w-4 rounded border-stone-300 text-brand-600 focus:ring-brand-500"
+                        />
+                      </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-3">
                           <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-stone-200 bg-stone-100">
                             <SafeImage src={p.primaryImage} alt={p.name} iconSizeClass="h-4 w-4" />
                           </div>
                           <div className="min-w-0">
-                            <p className="truncate font-bold text-slate-900">{p.name}</p>
-                            <span className="font-mono text-[11px] text-slate-400">
-                              SKU: {p.sku}
-                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <p className="truncate font-bold text-slate-900">{p.name}</p>
+                              {p.hasVariants && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-brand-50 px-2 py-0.5 text-[10px] font-semibold text-brand-700">
+                                  <Layers className="h-3 w-3" aria-hidden="true" />
+                                  {p.variantCount || 'Multi'} variants
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-slate-400">
+                              <span>SKU: {p.sku}</span>
+                              {p.brand && <span className="font-sans text-slate-500">· {p.brand}</span>}
+                            </div>
                           </div>
                         </div>
                       </td>
-                      <td className="px-4 py-3 font-semibold text-slate-800">{p.category.name}</td>
+                      <td className="px-4 py-3 font-semibold text-slate-800">
+                        {p.category.parentName ? (
+                          <div>
+                            <span className="block text-[10px] font-normal text-slate-400">
+                              {p.category.parentName}
+                            </span>
+                            {p.category.name}
+                          </div>
+                        ) : (
+                          p.category.name
+                        )}
+                      </td>
                       <td className="px-4 py-3 tabular-nums">
                         <span className="font-display font-bold text-slate-900">
-                          {formatMoney(p.price)}
+                          {p.hasVariants ? `From ${formatMoney(p.price)}` : formatMoney(p.price)}
                         </span>
                         {p.compareAtPrice && p.compareAtPrice > p.price && (
                           <span className="block text-[11px] text-slate-400 line-through">
                             {formatMoney(p.compareAtPrice)}
+                          </span>
+                        )}
+                        {p.costPrice !== undefined && p.costPrice !== null && (
+                          <span className="block text-[10px] text-slate-500">
+                            Cost: {formatMoney(p.costPrice)}
                           </span>
                         )}
                       </td>
@@ -369,11 +530,19 @@ export default function AdminProductsPage() {
                         <button
                           type="button"
                           onClick={() => {
-                            setRestockProduct(p);
-                            setRestockQuantity(String(p.stockQuantity));
+                            if (p.hasVariants) {
+                              handleOpenEdit(p);
+                            } else {
+                              setRestockProduct(p);
+                              setRestockQuantity(String(p.stockQuantity));
+                            }
                           }}
                           className="group inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-1.5 py-1 hover:bg-stone-100"
-                          title="Adjust stock quantity"
+                          title={
+                            p.hasVariants
+                              ? 'Open product modal to adjust per-variant stock'
+                              : 'Adjust stock quantity'
+                          }
                         >
                           {outOfStock ? (
                             <Badge variant="danger">0 Out of Stock</Badge>
@@ -389,11 +558,7 @@ export default function AdminProductsPage() {
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          {p.isActive && !p.deletedAt ? (
-                            <Badge variant="success">Active</Badge>
-                          ) : (
-                            <Badge variant="neutral">Archived</Badge>
-                          )}
+                          <Badge variant={statusBadge.variant}>{statusBadge.label}</Badge>
                           {p.isFeatured && <Badge variant="brand">Featured</Badge>}
                         </div>
                       </td>
@@ -401,8 +566,9 @@ export default function AdminProductsPage() {
                         <div className="flex items-center justify-end gap-1">
                           <button
                             type="button"
+                            disabled={loadingEditId === p.id}
                             onClick={() => handleOpenEdit(p)}
-                            className="cursor-pointer rounded-lg p-1.5 text-slate-500 hover:bg-stone-100 hover:text-slate-900"
+                            className="cursor-pointer rounded-lg p-1.5 text-slate-500 hover:bg-stone-100 hover:text-slate-900 disabled:opacity-40"
                             title="Edit Product"
                             aria-label={`Edit ${p.name}`}
                           >
@@ -439,167 +605,15 @@ export default function AdminProductsPage() {
         </div>
       )}
 
-      {/* Product Add / Edit Modal */}
       {isFormOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={editingProduct ? 'Edit Product' : 'Add Product'}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs"
-        >
-          <div className="relative max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-stone-200 bg-white p-5 shadow-xl sm:p-6">
-            <div className="flex items-center justify-between border-b border-stone-200 pb-4">
-              <h3 className="font-display text-lg font-bold text-slate-900">
-                {editingProduct ? 'Edit Product Details' : 'Add New Product to Store'}
-              </h3>
-              <button
-                type="button"
-                aria-label="Close product form"
-                onClick={() => setIsFormOpen(false)}
-                className="cursor-pointer rounded-lg p-1 text-slate-400 hover:bg-stone-100 hover:text-slate-600"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveProduct} className="mt-4 space-y-4">
-              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-                <Input
-                  label="Product Name"
-                  required
-                  value={formData.name}
-                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                  placeholder="e.g. Ergonomic Office Chair"
-                />
-                <Input
-                  label="SKU Code"
-                  required
-                  value={formData.sku}
-                  onChange={(e) => setFormData({ ...formData, sku: e.target.value })}
-                  placeholder="KM-TEC-003"
-                  inputClassName="font-mono uppercase"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
-                <Select
-                  label="Category"
-                  required
-                  value={formData.categoryId}
-                  onChange={(e) => setFormData({ ...formData, categoryId: e.target.value })}
-                >
-                  {categories.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </Select>
-                <Input
-                  label="Price ($)"
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  required
-                  value={formData.price}
-                  onChange={(e) => setFormData({ ...formData, price: e.target.value })}
-                  placeholder="129.99"
-                />
-                <Input
-                  label="Compare at Price ($)"
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={formData.compareAtPrice}
-                  onChange={(e) => setFormData({ ...formData, compareAtPrice: e.target.value })}
-                  placeholder="Optional list price"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-                <Input
-                  label="Stock Quantity"
-                  type="number"
-                  min="0"
-                  required
-                  value={formData.stockQuantity}
-                  onChange={(e) => setFormData({ ...formData, stockQuantity: e.target.value })}
-                />
-                <Input
-                  label="Low Stock Alert Threshold"
-                  type="number"
-                  min="0"
-                  value={formData.lowStockThreshold}
-                  onChange={(e) => setFormData({ ...formData, lowStockThreshold: e.target.value })}
-                />
-              </div>
-
-              <div className="flex items-end gap-3">
-                <Input
-                  label="Primary Image URL (http/https)"
-                  type="url"
-                  className="flex-1"
-                  value={formData.primaryImage}
-                  onChange={(e) => setFormData({ ...formData, primaryImage: e.target.value })}
-                  placeholder="https://images.unsplash.com/..."
-                />
-                <div className="h-10 w-10 shrink-0 overflow-hidden rounded-xl border border-stone-200 bg-stone-100">
-                  <SafeImage
-                    src={formData.primaryImage}
-                    alt={formData.name || 'Preview'}
-                    iconSizeClass="h-4 w-4"
-                  />
-                </div>
-              </div>
-
-              <Input
-                label="Short Summary"
-                value={formData.shortDescription}
-                onChange={(e) => setFormData({ ...formData, shortDescription: e.target.value })}
-                placeholder="One-sentence summary shown on product cards"
-              />
-
-              <Textarea
-                label="Full Description (min 10 chars)"
-                required
-                minLength={10}
-                rows={3}
-                value={formData.description}
-                onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                placeholder="Detailed specifications, features, and materials..."
-              />
-
-              <div className="flex flex-wrap items-center gap-6 pt-1 text-xs">
-                <label className="flex cursor-pointer items-center gap-2 font-medium text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={formData.isFeatured}
-                    onChange={(e) => setFormData({ ...formData, isFeatured: e.target.checked })}
-                    className="h-4 w-4 rounded border-stone-300 text-brand-600 focus:ring-brand-500"
-                  />
-                  Featured Pick on Homepage
-                </label>
-                <label className="flex cursor-pointer items-center gap-2 font-medium text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={formData.isActive}
-                    onChange={(e) => setFormData({ ...formData, isActive: e.target.checked })}
-                    className="h-4 w-4 rounded border-stone-300 text-brand-600 focus:ring-brand-500"
-                  />
-                  Active in Customer Catalog
-                </label>
-              </div>
-
-              <div className="flex justify-end gap-2.5 border-t border-stone-200 pt-4">
-                <Button variant="outline" size="sm" onClick={() => setIsFormOpen(false)}>
-                  Cancel
-                </Button>
-                <Button type="submit" size="sm" loading={submitting}>
-                  {editingProduct ? 'Save Changes' : 'Publish Product'}
-                </Button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <ProductFormModal
+          key={editingProduct?.id || 'new'}
+          editingProduct={editingProduct}
+          categories={categories}
+          submitting={submitting}
+          onClose={() => setIsFormOpen(false)}
+          onSubmit={handleSaveProduct}
+        />
       )}
 
       <ConfirmDialog

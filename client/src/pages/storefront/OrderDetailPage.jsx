@@ -224,6 +224,9 @@ export default function OrderDetailPage() {
                       <h3 className="truncate text-sm font-bold text-slate-900">
                         {item.productName}
                       </h3>
+                      {item.variantTitle && (
+                        <p className="text-xs font-medium text-brand-700">{item.variantTitle}</p>
+                      )}
                       <p className="font-mono text-xs text-slate-400">SKU: {item.sku}</p>
                       <p className="mt-0.5 text-xs tabular-nums text-slate-500">
                         {item.quantity} &times; {formatMoney(item.unitPrice)}

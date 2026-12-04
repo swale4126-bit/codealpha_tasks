@@ -4,6 +4,9 @@ function mapCategory(row) {
   if (!row) return null;
   return {
     id: row.id,
+    parentId: row.parent_id || null,
+    parentName: row.parent_name || null,
+    parentSlug: row.parent_slug || null,
     name: row.name,
     slug: row.slug,
     description: row.description,
@@ -16,24 +19,36 @@ function mapCategory(row) {
 
 export async function findAllCategories() {
   const result = await query(
-    `SELECT c.id, c.name, c.slug, c.description, c.image_url, c.created_at, c.updated_at,
-            COUNT(p.id) FILTER (WHERE p.is_active = TRUE AND p.deleted_at IS NULL)::int AS product_count
+    `SELECT c.id, c.parent_id, c.name, c.slug, c.description, c.image_url, c.created_at, c.updated_at,
+            pc.name AS parent_name,
+            pc.slug AS parent_slug,
+            COUNT(p.id) FILTER (
+              WHERE p.status = 'active' AND p.is_active = TRUE AND p.deleted_at IS NULL
+            )::int AS product_count
      FROM categories c
+     LEFT JOIN categories pc ON pc.id = c.parent_id
      LEFT JOIN products p ON p.category_id = c.id
-     GROUP BY c.id
-     ORDER BY c.name ASC`
+     GROUP BY c.id, pc.name, pc.slug
+     ORDER BY COALESCE(pc.name, c.name) ASC,
+              CASE WHEN c.parent_id IS NULL THEN 0 ELSE 1 END ASC,
+              c.name ASC`
   );
   return result.rows.map(mapCategory);
 }
 
 export async function findCategoryBySlug(slug) {
   const result = await query(
-    `SELECT c.id, c.name, c.slug, c.description, c.image_url, c.created_at, c.updated_at,
-            COUNT(p.id) FILTER (WHERE p.is_active = TRUE AND p.deleted_at IS NULL)::int AS product_count
+    `SELECT c.id, c.parent_id, c.name, c.slug, c.description, c.image_url, c.created_at, c.updated_at,
+            pc.name AS parent_name,
+            pc.slug AS parent_slug,
+            COUNT(p.id) FILTER (
+              WHERE p.status = 'active' AND p.is_active = TRUE AND p.deleted_at IS NULL
+            )::int AS product_count
      FROM categories c
+     LEFT JOIN categories pc ON pc.id = c.parent_id
      LEFT JOIN products p ON p.category_id = c.id
      WHERE c.slug = $1
-     GROUP BY c.id`,
+     GROUP BY c.id, pc.name, pc.slug`,
     [slug]
   );
   return mapCategory(result.rows[0]);
@@ -41,47 +56,70 @@ export async function findCategoryBySlug(slug) {
 
 export async function findCategoryById(id) {
   const result = await query(
-    `SELECT id, name, slug, description, image_url, created_at, updated_at
-     FROM categories
-     WHERE id = $1`,
+    `SELECT c.id, c.parent_id, c.name, c.slug, c.description, c.image_url, c.created_at, c.updated_at,
+            pc.name AS parent_name,
+            pc.slug AS parent_slug
+     FROM categories c
+     LEFT JOIN categories pc ON pc.id = c.parent_id
+     WHERE c.id = $1`,
     [id]
   );
   return mapCategory(result.rows[0]);
 }
 
-export async function createCategory({ name, slug, description = null, imageUrl = null }) {
+export async function createCategory({ name, slug, description = null, imageUrl = null, parentId = null }) {
   const result = await query(
-    `INSERT INTO categories (name, slug, description, image_url)
-     VALUES ($1, $2, $3, $4)
-     RETURNING id, name, slug, description, image_url, created_at, updated_at`,
-    [name.trim(), slug, description ? description.trim() : null, imageUrl ? imageUrl.trim() : null]
+    `INSERT INTO categories (name, slug, description, image_url, parent_id)
+     VALUES ($1, $2, $3, $4, $5)
+     RETURNING id`,
+    [
+      name.trim(),
+      slug,
+      description ? description.trim() : null,
+      imageUrl ? imageUrl.trim() : null,
+      parentId || null,
+    ]
   );
-  return mapCategory(result.rows[0]);
+  return findCategoryById(result.rows[0].id);
 }
 
-export async function updateCategory(id, { name, slug, description, imageUrl }) {
+export async function updateCategory(id, { name, slug, description, imageUrl, parentId }) {
+  const current = await findCategoryById(id);
+  if (!current) return null;
+
   const result = await query(
     `UPDATE categories
-     SET name        = COALESCE($1, name),
-         slug        = COALESCE($2, slug),
-         description = COALESCE($3, description),
-         image_url   = COALESCE($4, image_url)
-     WHERE id = $5
-     RETURNING id, name, slug, description, image_url, created_at, updated_at`,
+     SET name        = $1,
+         slug        = $2,
+         description = $3,
+         image_url   = $4,
+         parent_id   = $5
+     WHERE id = $6
+     RETURNING id`,
     [
-      name !== undefined ? name.trim() : null,
-      slug !== undefined ? slug : null,
-      description !== undefined ? (description ? description.trim() : null) : null,
-      imageUrl !== undefined ? (imageUrl ? imageUrl.trim() : null) : null,
+      name !== undefined ? name.trim() : current.name,
+      slug !== undefined ? slug : current.slug,
+      description !== undefined ? (description ? description.trim() : null) : current.description,
+      imageUrl !== undefined ? (imageUrl ? imageUrl.trim() : null) : current.imageUrl,
+      parentId !== undefined ? parentId || null : current.parentId,
       id,
     ]
   );
-  return mapCategory(result.rows[0]);
+  if (result.rowCount === 0) return null;
+  return findCategoryById(id);
 }
 
 export async function countProductsInCategory(categoryId) {
   const result = await query(
     `SELECT COUNT(*)::int AS total FROM products WHERE category_id = $1`,
+    [categoryId]
+  );
+  return result.rows[0].total;
+}
+
+export async function countChildCategories(categoryId) {
+  const result = await query(
+    `SELECT COUNT(*)::int AS total FROM categories WHERE parent_id = $1`,
     [categoryId]
   );
   return result.rows[0].total;

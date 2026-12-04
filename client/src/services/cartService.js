@@ -5,8 +5,12 @@ export async function getCartRequest() {
   return res.data.data.cart;
 }
 
-export async function addCartItemRequest({ productId, quantity }) {
-  const res = await api.post('/cart/items', { productId, quantity });
+export async function addCartItemRequest({ productId, variantId = null, quantity }) {
+  const payload = { productId, quantity };
+  if (variantId) {
+    payload.variantId = variantId;
+  }
+  const res = await api.post('/cart/items', payload);
   return res.data.data.cart;
 }
 

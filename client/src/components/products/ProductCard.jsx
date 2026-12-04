@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { ShoppingBag } from 'lucide-react';
+import { Layers, ShoppingBag } from 'lucide-react';
 import Badge from '../common/Badge.jsx';
 import SafeImage from '../common/SafeImage.jsx';
 import StarRating from '../common/StarRating.jsx';
@@ -13,10 +13,11 @@ export default function ProductCard({ product, onQuickAdd }) {
   const discount = getDiscountPercent(product.price, product.compareAtPrice);
   const outOfStock = product.stockQuantity <= 0;
   const lowStock = !outOfStock && product.stockQuantity <= product.lowStockThreshold;
+  const hasVariants = Boolean(product.hasVariants && product.variantCount > 0);
 
   const handleAdd = (e) => {
     e.preventDefault();
-    if (outOfStock) return;
+    if (outOfStock || hasVariants) return;
     if (onQuickAdd) {
       onQuickAdd(product);
     } else {
@@ -44,15 +45,29 @@ export default function ProductCard({ product, onQuickAdd }) {
             {lowStock && <Badge variant="warning">Only {product.stockQuantity} left</Badge>}
           </div>
         )}
+
+        {hasVariants && !outOfStock && (
+          <div className="absolute right-3 bottom-3 inline-flex items-center gap-1 rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-semibold text-slate-700 shadow-xs">
+            <Layers className="h-3 w-3 text-brand-600" aria-hidden="true" />
+            {product.variantCount} options
+          </div>
+        )}
       </Link>
 
       <div className="flex flex-1 flex-col p-4">
-        <Link
-          to={`/products?category=${product.category.slug}`}
-          className="w-fit text-xs font-semibold uppercase tracking-wider text-brand-600 hover:underline"
-        >
-          {product.category.name}
-        </Link>
+        <div className="flex items-center justify-between gap-2">
+          <Link
+            to={`/products?category=${product.category.slug}`}
+            className="w-fit truncate text-xs font-semibold uppercase tracking-wider text-brand-600 hover:underline"
+          >
+            {product.category.name}
+          </Link>
+          {product.brand && (
+            <span className="truncate text-[11px] font-medium text-slate-400">
+              {product.brand}
+            </span>
+          )}
+        </div>
 
         <Link to={`/products/${product.slug}`} className="mt-1.5">
           <h3 className="line-clamp-2 min-h-[2.625rem] text-base font-bold leading-snug text-slate-900 group-hover:text-brand-600">
@@ -77,7 +92,7 @@ export default function ProductCard({ product, onQuickAdd }) {
         <div className="mt-auto flex items-center justify-between gap-2 border-t border-stone-100 pt-3.5">
           <div className="flex flex-wrap items-baseline gap-1.5 tabular-nums">
             <span className="font-display text-lg font-bold text-slate-900">
-              {formatMoney(product.price)}
+              {hasVariants ? `From ${formatMoney(product.price)}` : formatMoney(product.price)}
             </span>
             {product.compareAtPrice && product.compareAtPrice > product.price && (
               <span className="text-xs text-slate-400 line-through">
@@ -86,15 +101,24 @@ export default function ProductCard({ product, onQuickAdd }) {
             )}
           </div>
 
-          <button
-            type="button"
-            disabled={outOfStock}
-            onClick={handleAdd}
-            className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-brand-500 px-3 text-xs font-semibold text-white transition-colors hover:bg-brand-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:bg-stone-200 disabled:text-slate-500"
-          >
-            <ShoppingBag className="h-3.5 w-3.5" aria-hidden="true" />
-            {outOfStock ? 'Sold Out' : 'Add'}
-          </button>
+          {hasVariants && !outOfStock ? (
+            <Link
+              to={`/products/${product.slug}`}
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-brand-200 bg-brand-50 px-3 text-xs font-semibold text-brand-700 transition-colors hover:bg-brand-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2"
+            >
+              Options
+            </Link>
+          ) : (
+            <button
+              type="button"
+              disabled={outOfStock}
+              onClick={handleAdd}
+              className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-brand-500 px-3 text-xs font-semibold text-white transition-colors hover:bg-brand-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:bg-stone-200 disabled:text-slate-500"
+            >
+              <ShoppingBag className="h-3.5 w-3.5" aria-hidden="true" />
+              {outOfStock ? 'Sold Out' : 'Add'}
+            </button>
+          )}
         </div>
       </div>
     </article>

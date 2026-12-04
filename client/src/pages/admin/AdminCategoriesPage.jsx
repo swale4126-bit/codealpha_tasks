@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Edit2, Plus, RefreshCw, Trash2, X } from 'lucide-react';
+import { CornerDownRight, Edit2, Plus, RefreshCw, Trash2, X } from 'lucide-react';
 import {
   createCategory,
   deleteCategory,
@@ -8,14 +8,16 @@ import {
 } from '../../services/categoryService.js';
 import useToast from '../../hooks/useToast.js';
 import { extractApiError } from '../../utils/formatters.js';
+import Badge from '../../components/common/Badge.jsx';
 import Button from '../../components/common/Button.jsx';
 import ConfirmDialog from '../../components/common/ConfirmDialog.jsx';
-import { Input, Textarea } from '../../components/common/FormField.jsx';
+import { Input, Select, Textarea } from '../../components/common/FormField.jsx';
 import SafeImage from '../../components/common/SafeImage.jsx';
 import { EmptyState, ErrorState, LoadingSpinner } from '../../components/common/StateBlocks.jsx';
 
 const INITIAL_CATEGORY_FORM = {
   name: '',
+  parentId: '',
   description: '',
   imageUrl: '',
 };
@@ -26,13 +28,11 @@ export default function AdminCategoriesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  // Form modal
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingCategory, setEditingCategory] = useState(null);
   const [formData, setFormData] = useState(INITIAL_CATEGORY_FORM);
   const [submitting, setSubmitting] = useState(false);
 
-  // Delete modal
   const [deletingCategory, setDeletingCategory] = useState(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -63,6 +63,7 @@ export default function AdminCategoriesPage() {
     setEditingCategory(c);
     setFormData({
       name: c.name,
+      parentId: c.parentId ? String(c.parentId) : '',
       description: c.description || '',
       imageUrl: c.imageUrl || '',
     });
@@ -75,6 +76,7 @@ export default function AdminCategoriesPage() {
     try {
       const payload = {
         name: formData.name.trim(),
+        parentId: formData.parentId ? Number(formData.parentId) : null,
         description: formData.description.trim() || null,
         imageUrl: formData.imageUrl.trim() || undefined,
       };
@@ -111,6 +113,11 @@ export default function AdminCategoriesPage() {
     }
   };
 
+  // Top-level parent options (excluding self when editing)
+  const parentOptions = categories.filter(
+    (c) => !c.parentId && (!editingCategory || c.id !== editingCategory.id)
+  );
+
   return (
     <div className="space-y-5">
       {/* Header */}
@@ -120,7 +127,7 @@ export default function AdminCategoriesPage() {
             Store Departments &amp; Categories
           </h1>
           <p className="mt-1 text-xs text-slate-500">
-            Organize your product catalog into searchable departments.
+            Organize your product catalog into top-level departments and nested subcategories.
           </p>
         </div>
         <div className="flex items-center gap-2.5">
@@ -155,10 +162,19 @@ export default function AdminCategoriesPage() {
           {categories.map((c) => (
             <div
               key={c.id}
-              className="flex flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-xs transition-shadow hover:shadow-md"
+              className={`flex flex-col overflow-hidden rounded-2xl border bg-white shadow-xs transition-shadow hover:shadow-md ${
+                c.parentId ? 'border-brand-200/80' : 'border-stone-200'
+              }`}
             >
               <div className="relative aspect-video w-full overflow-hidden bg-stone-100">
                 <SafeImage src={c.imageUrl} alt={c.name} iconSizeClass="h-10 w-10" />
+                <div className="absolute top-3 left-3 flex flex-wrap gap-1.5">
+                  {c.parentName ? (
+                    <Badge variant="brand">Subcategory of {c.parentName}</Badge>
+                  ) : (
+                    <Badge variant="neutral">Department</Badge>
+                  )}
+                </div>
                 <div className="absolute top-3 right-3 rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-bold tabular-nums text-slate-700 shadow-xs">
                   {c.productCount || 0} products
                 </div>
@@ -166,7 +182,12 @@ export default function AdminCategoriesPage() {
 
               <div className="flex flex-1 flex-col p-4 sm:p-5">
                 <div className="flex items-baseline justify-between gap-2">
-                  <h3 className="font-display text-base font-bold text-slate-900">{c.name}</h3>
+                  <h3 className="flex items-center gap-1.5 font-display text-base font-bold text-slate-900">
+                    {c.parentId && (
+                      <CornerDownRight className="h-3.5 w-3.5 shrink-0 text-brand-500" aria-hidden="true" />
+                    )}
+                    {c.name}
+                  </h3>
                   <span className="font-mono text-[10px] text-slate-400">/{c.slug}</span>
                 </div>
                 {c.description && (
@@ -231,9 +252,22 @@ export default function AdminCategoriesPage() {
                 minLength={2}
                 value={formData.name}
                 onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                placeholder="e.g. Ergonomic Office"
+                placeholder="e.g. Mechanical Keyboards"
                 hint="URL slug is generated automatically from the category name."
               />
+
+              <Select
+                label="Parent Department (Optional)"
+                value={formData.parentId}
+                onChange={(e) => setFormData({ ...formData, parentId: e.target.value })}
+              >
+                <option value="">None — Top-Level Department</option>
+                {parentOptions.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </Select>
 
               <div className="flex items-end gap-3">
                 <Input

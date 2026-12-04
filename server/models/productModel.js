@@ -1,4 +1,5 @@
 import { query, withTransaction } from '../config/db.js';
+import AppError from '../utils/AppError.js';
 
 const SORT_MAP = {
   newest: 'p.created_at DESC, p.id DESC',
@@ -7,19 +8,34 @@ const SORT_MAP = {
   rating_desc: 'average_rating DESC, review_count DESC, p.created_at DESC',
 };
 
-function mapProductSummary(row) {
+function mapProductSummary(row, { includeCost = false } = {}) {
   if (!row) return null;
-  return {
+  const resolvedStatus =
+    row.status || (row.is_active && row.deleted_at === null ? 'active' : 'archived');
+
+  const mapped = {
     id: row.id,
     name: row.name,
     slug: row.slug,
     sku: row.sku,
+    barcode: row.barcode || null,
+    brand: row.brand || null,
     shortDescription: row.short_description,
     description: row.description,
     price: Number(row.price),
     compareAtPrice: row.compare_at_price !== null ? Number(row.compare_at_price) : null,
     stockQuantity: row.stock_quantity,
     lowStockThreshold: row.low_stock_threshold,
+    status: resolvedStatus,
+    weight: row.weight !== null && row.weight !== undefined ? Number(row.weight) : null,
+    weightUnit: row.weight_unit || 'kg',
+    dimensions: row.dimensions || null,
+    seoTitle: row.seo_title || null,
+    seoDescription: row.seo_description || null,
+    specifications: Array.isArray(row.specifications) ? row.specifications : [],
+    variantOptions: Array.isArray(row.variant_options) ? row.variant_options : [],
+    hasVariants: Boolean(row.has_variants),
+    variantCount: row.variant_count !== undefined ? Number(row.variant_count) : undefined,
     isFeatured: row.is_featured,
     isActive: row.is_active,
     deletedAt: row.deleted_at,
@@ -28,12 +44,22 @@ function mapProductSummary(row) {
       id: row.category_id,
       name: row.category_name,
       slug: row.category_slug,
+      parentId: row.category_parent_id || null,
+      parentName: row.category_parent_name || null,
+      parentSlug: row.category_parent_slug || null,
     },
     averageRating: Number(row.average_rating || 0),
     reviewCount: Number(row.review_count || 0),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+
+  if (includeCost) {
+    mapped.costPrice =
+      row.cost_price !== null && row.cost_price !== undefined ? Number(row.cost_price) : null;
+  }
+
+  return mapped;
 }
 
 function mapProductImage(row) {
@@ -46,15 +72,44 @@ function mapProductImage(row) {
   };
 }
 
+function mapProductVariant(row, { includeCost = false } = {}) {
+  const mapped = {
+    id: row.id,
+    productId: row.product_id,
+    sku: row.sku,
+    barcode: row.barcode || null,
+    title: row.title,
+    optionValues: row.option_values || {},
+    price: Number(row.price),
+    compareAtPrice: row.compare_at_price !== null ? Number(row.compare_at_price) : null,
+    stockQuantity: row.stock_quantity,
+    lowStockThreshold: row.low_stock_threshold,
+    imageUrl: row.image_url || null,
+    isActive: row.is_active,
+    sortOrder: row.sort_order,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+
+  if (includeCost) {
+    mapped.costPrice =
+      row.cost_price !== null && row.cost_price !== undefined ? Number(row.cost_price) : null;
+  }
+
+  return mapped;
+}
+
 export async function findProducts({
   search,
   category,
+  brand,
   minPrice,
   maxPrice,
   minRating,
   inStock,
   featured,
   includeInactive = false,
+  includeCost = false,
   status,
   lowStock,
   sort = 'newest',
@@ -65,29 +120,48 @@ export async function findProducts({
   const params = [];
 
   if (!includeInactive) {
-    conditions.push('p.is_active = TRUE AND p.deleted_at IS NULL');
+    conditions.push("p.status = 'active' AND p.is_active = TRUE AND p.deleted_at IS NULL");
   } else if (status === 'active') {
-    conditions.push('p.is_active = TRUE AND p.deleted_at IS NULL');
+    conditions.push("p.status = 'active' AND p.is_active = TRUE AND p.deleted_at IS NULL");
+  } else if (status === 'draft') {
+    conditions.push("p.status = 'draft'");
   } else if (status === 'archived') {
-    conditions.push('(p.is_active = FALSE OR p.deleted_at IS NOT NULL)');
+    conditions.push(
+      "(p.status = 'archived' OR (p.status <> 'draft' AND (p.is_active = FALSE OR p.deleted_at IS NOT NULL)))"
+    );
   }
 
   if (search) {
     params.push(`%${search.trim()}%`);
     const idx = params.length;
     conditions.push(
-      `(p.name ILIKE $${idx} OR p.short_description ILIKE $${idx} OR p.description ILIKE $${idx} OR p.sku ILIKE $${idx})`
+      `(p.name ILIKE $${idx}
+        OR p.short_description ILIKE $${idx}
+        OR p.description ILIKE $${idx}
+        OR p.sku ILIKE $${idx}
+        OR p.barcode ILIKE $${idx}
+        OR p.brand ILIKE $${idx}
+        OR EXISTS (
+          SELECT 1 FROM product_variants pv_s
+          WHERE pv_s.product_id = p.id
+            AND (pv_s.sku ILIKE $${idx} OR pv_s.title ILIKE $${idx} OR pv_s.barcode ILIKE $${idx})
+        ))`
     );
   }
 
   if (category) {
     if (/^\d+$/.test(String(category))) {
       params.push(Number(category));
-      conditions.push(`p.category_id = $${params.length}`);
+      conditions.push(`(p.category_id = $${params.length} OR c.parent_id = $${params.length})`);
     } else {
       params.push(String(category).trim().toLowerCase());
-      conditions.push(`c.slug = $${params.length}`);
+      conditions.push(`(c.slug = $${params.length} OR pc.slug = $${params.length})`);
     }
+  }
+
+  if (brand && String(brand).trim()) {
+    params.push(String(brand).trim());
+    conditions.push(`LOWER(p.brand) = LOWER($${params.length})`);
   }
 
   if (minPrice !== undefined && minPrice !== null && minPrice !== '') {
@@ -126,6 +200,7 @@ export async function findProducts({
   const baseFrom = `
     FROM products p
     JOIN categories c ON c.id = p.category_id
+    LEFT JOIN categories pc ON pc.id = c.parent_id
     LEFT JOIN LATERAL (
       SELECT image_url
       FROM product_images pi
@@ -133,6 +208,11 @@ export async function findProducts({
       ORDER BY pi.is_primary DESC, pi.sort_order ASC, pi.id ASC
       LIMIT 1
     ) img ON TRUE
+    LEFT JOIN LATERAL (
+      SELECT COUNT(*)::int AS variant_count
+      FROM product_variants pv
+      WHERE pv.product_id = p.id AND pv.is_active = TRUE
+    ) vc ON TRUE
     LEFT JOIN (
       SELECT product_id,
              ROUND(AVG(rating)::numeric, 2) AS average_rating,
@@ -153,7 +233,11 @@ export async function findProducts({
     `SELECT p.*,
             c.name AS category_name,
             c.slug AS category_slug,
+            c.parent_id AS category_parent_id,
+            pc.name AS category_parent_name,
+            pc.slug AS category_parent_slug,
             img.image_url AS primary_image,
+            COALESCE(vc.variant_count, 0) AS variant_count,
             COALESCE(rv.average_rating, 0) AS average_rating,
             COALESCE(rv.review_count, 0) AS review_count
      ${baseFrom}
@@ -164,7 +248,7 @@ export async function findProducts({
   );
 
   return {
-    products: rowsRes.rows.map(mapProductSummary),
+    products: rowsRes.rows.map((row) => mapProductSummary(row, { includeCost })),
     meta: {
       page: safePage,
       limit: safeLimit,
@@ -174,20 +258,42 @@ export async function findProducts({
   };
 }
 
-export async function findProductByIdOrSlug(idOrSlug, { includeInactive = false } = {}) {
+export async function findDistinctBrands({ includeInactive = false } = {}) {
+  const activeCondition = includeInactive
+    ? ''
+    : "AND status = 'active' AND is_active = TRUE AND deleted_at IS NULL";
+  const res = await query(
+    `SELECT DISTINCT TRIM(brand) AS brand
+     FROM products
+     WHERE brand IS NOT NULL AND TRIM(brand) <> '' ${activeCondition}
+     ORDER BY TRIM(brand) ASC`
+  );
+  return res.rows.map((r) => r.brand);
+}
+
+export async function findProductByIdOrSlug(
+  idOrSlug,
+  { includeInactive = false, includeCost = false } = {}
+) {
   const isNumericId = /^\d+$/.test(String(idOrSlug));
   const lookupCondition = isNumericId ? 'p.id = $1' : 'p.slug = $1';
-  const activeCondition = includeInactive ? '' : 'AND p.is_active = TRUE AND p.deleted_at IS NULL';
+  const activeCondition = includeInactive
+    ? ''
+    : "AND p.status = 'active' AND p.is_active = TRUE AND p.deleted_at IS NULL";
   const lookupParam = isNumericId ? Number(idOrSlug) : String(idOrSlug).trim().toLowerCase();
 
   const productRes = await query(
     `SELECT p.*,
             c.name AS category_name,
             c.slug AS category_slug,
+            c.parent_id AS category_parent_id,
+            pc.name AS category_parent_name,
+            pc.slug AS category_parent_slug,
             COALESCE(rv.average_rating, 0) AS average_rating,
             COALESCE(rv.review_count, 0) AS review_count
      FROM products p
      JOIN categories c ON c.id = p.category_id
+     LEFT JOIN categories pc ON pc.id = c.parent_id
      LEFT JOIN (
        SELECT product_id,
               ROUND(AVG(rating)::numeric, 2) AS average_rating,
@@ -202,20 +308,37 @@ export async function findProductByIdOrSlug(idOrSlug, { includeInactive = false 
   const row = productRes.rows[0];
   if (!row) return null;
 
-  const imagesRes = await query(
-    `SELECT id, image_url, alt_text, is_primary, sort_order
-     FROM product_images
-     WHERE product_id = $1
-     ORDER BY is_primary DESC, sort_order ASC, id ASC`,
-    [row.id]
-  );
+  const variantFilter = includeInactive ? '' : 'AND is_active = TRUE';
+  const [imagesRes, variantsRes] = await Promise.all([
+    query(
+      `SELECT id, image_url, alt_text, is_primary, sort_order
+       FROM product_images
+       WHERE product_id = $1
+       ORDER BY is_primary DESC, sort_order ASC, id ASC`,
+      [row.id]
+    ),
+    query(
+      `SELECT *
+       FROM product_variants
+       WHERE product_id = $1 ${variantFilter}
+       ORDER BY sort_order ASC, id ASC`,
+      [row.id]
+    ),
+  ]);
 
   const images = imagesRes.rows.map(mapProductImage);
-  const product = mapProductSummary({
-    ...row,
-    primary_image: images[0]?.imageUrl || null,
-  });
+  const variants = variantsRes.rows.map((v) => mapProductVariant(v, { includeCost }));
+
+  const product = mapProductSummary(
+    {
+      ...row,
+      variant_count: variants.filter((v) => v.isActive).length,
+      primary_image: images[0]?.imageUrl || null,
+    },
+    { includeCost }
+  );
   product.images = images;
+  product.variants = variants;
 
   return product;
 }
@@ -225,11 +348,16 @@ export async function findRelatedProducts(categoryId, excludeProductId, limit = 
     `SELECT p.*,
             c.name AS category_name,
             c.slug AS category_slug,
+            c.parent_id AS category_parent_id,
+            pc.name AS category_parent_name,
+            pc.slug AS category_parent_slug,
             img.image_url AS primary_image,
+            COALESCE(vc.variant_count, 0) AS variant_count,
             COALESCE(rv.average_rating, 0) AS average_rating,
             COALESCE(rv.review_count, 0) AS review_count
      FROM products p
      JOIN categories c ON c.id = p.category_id
+     LEFT JOIN categories pc ON pc.id = c.parent_id
      LEFT JOIN LATERAL (
        SELECT image_url
        FROM product_images pi
@@ -237,6 +365,11 @@ export async function findRelatedProducts(categoryId, excludeProductId, limit = 
        ORDER BY pi.is_primary DESC, pi.sort_order ASC, pi.id ASC
        LIMIT 1
      ) img ON TRUE
+     LEFT JOIN LATERAL (
+       SELECT COUNT(*)::int AS variant_count
+       FROM product_variants pv
+       WHERE pv.product_id = p.id AND pv.is_active = TRUE
+     ) vc ON TRUE
      LEFT JOIN (
        SELECT product_id,
               ROUND(AVG(rating)::numeric, 2) AS average_rating,
@@ -246,6 +379,7 @@ export async function findRelatedProducts(categoryId, excludeProductId, limit = 
      ) rv ON rv.product_id = p.id
      WHERE p.category_id = $1
        AND p.id <> $2
+       AND p.status = 'active'
        AND p.is_active = TRUE
        AND p.deleted_at IS NULL
      ORDER BY p.is_featured DESC, p.created_at DESC
@@ -253,14 +387,13 @@ export async function findRelatedProducts(categoryId, excludeProductId, limit = 
     [categoryId, excludeProductId, limit]
   );
 
-  return res.rows.map(mapProductSummary);
+  return res.rows.map((row) => mapProductSummary(row, { includeCost: false }));
 }
 
 async function replaceProductImages(client, productId, images, fallbackAlt) {
   await client.query(`DELETE FROM product_images WHERE product_id = $1`, [productId]);
   if (!images || images.length === 0) return;
 
-  // Guarantee at most one primary image (defaulting to the first image if none marked primary)
   const explicitPrimaryIdx = images.findIndex((img) => Boolean(img.isPrimary));
   const primaryIdx = explicitPrimaryIdx >= 0 ? explicitPrimaryIdx : 0;
 
@@ -280,28 +413,174 @@ async function replaceProductImages(client, productId, images, fallbackAlt) {
   }
 }
 
+async function syncProductVariants(client, productId, variants, defaults = {}) {
+  const existingRes = await client.query(
+    `SELECT id FROM product_variants WHERE product_id = $1`,
+    [productId]
+  );
+  const existingIds = new Set(existingRes.rows.map((r) => r.id));
+
+  // Validate no duplicate SKUs within incoming payload
+  const seenSkus = new Set();
+  for (const v of variants) {
+    const cleanSku = String(v.sku || '').trim().toUpperCase();
+    if (!cleanSku) {
+      throw new AppError(400, 'Every variant must specify a SKU.');
+    }
+    if (seenSkus.has(cleanSku)) {
+      throw new AppError(400, `Duplicate variant SKU "${cleanSku}" in product payload.`);
+    }
+    seenSkus.add(cleanSku);
+
+    if (
+      v.compareAtPrice !== undefined &&
+      v.compareAtPrice !== null &&
+      Number(v.compareAtPrice) < Number(v.price)
+    ) {
+      throw new AppError(400, `Variant "${v.title}" compareAtPrice must be >= price.`);
+    }
+  }
+
+  const incomingIds = new Set(
+    variants.filter((v) => v.id && existingIds.has(Number(v.id))).map((v) => Number(v.id))
+  );
+
+  // Remove or archive dropped variants safely
+  for (const existingId of existingIds) {
+    if (!incomingIds.has(existingId)) {
+      const refRes = await client.query(
+        `SELECT EXISTS(SELECT 1 FROM order_items WHERE variant_id = $1) AS has_orders`,
+        [existingId]
+      );
+      await client.query(`DELETE FROM cart_items WHERE variant_id = $1`, [existingId]);
+      if (refRes.rows[0].has_orders) {
+        await client.query(
+          `UPDATE product_variants SET is_active = FALSE, stock_quantity = 0 WHERE id = $1`,
+          [existingId]
+        );
+      } else {
+        await client.query(`DELETE FROM product_variants WHERE id = $1`, [existingId]);
+      }
+    }
+  }
+
+  for (let i = 0; i < variants.length; i += 1) {
+    const v = variants[i];
+    const variantId = v.id && existingIds.has(Number(v.id)) ? Number(v.id) : null;
+    const params = [
+      String(v.sku).trim().toUpperCase(),
+      v.barcode ? String(v.barcode).trim() : null,
+      String(v.title).trim(),
+      JSON.stringify(v.optionValues && typeof v.optionValues === 'object' ? v.optionValues : {}),
+      Number(v.price),
+      v.compareAtPrice !== undefined && v.compareAtPrice !== null && v.compareAtPrice !== ''
+        ? Number(v.compareAtPrice)
+        : null,
+      v.costPrice !== undefined && v.costPrice !== null && v.costPrice !== ''
+        ? Number(v.costPrice)
+        : null,
+      Number(v.stockQuantity ?? 0),
+      Number(v.lowStockThreshold ?? defaults.lowStockThreshold ?? 5),
+      v.imageUrl ? String(v.imageUrl).trim() : null,
+      v.isActive !== undefined ? Boolean(v.isActive) : true,
+      i,
+    ];
+
+    if (variantId) {
+      await client.query(
+        `UPDATE product_variants
+         SET sku = $1,
+             barcode = $2,
+             title = $3,
+             option_values = $4::jsonb,
+             price = $5,
+             compare_at_price = $6,
+             cost_price = $7,
+             stock_quantity = $8,
+             low_stock_threshold = $9,
+             image_url = $10,
+             is_active = $11,
+             sort_order = $12
+         WHERE id = $13 AND product_id = $14`,
+        [...params, variantId, productId]
+      );
+    } else {
+      await client.query(
+        `INSERT INTO product_variants (
+           product_id, sku, barcode, title, option_values, price, compare_at_price,
+           cost_price, stock_quantity, low_stock_threshold, image_url, is_active, sort_order
+         )
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $13)`,
+        [productId, ...params]
+      );
+    }
+  }
+
+  // Keep parent product aggregates synchronized with active variants
+  const aggRes = await client.query(
+    `SELECT COUNT(*)::int AS active_count,
+            COALESCE(SUM(stock_quantity), 0)::int AS total_stock,
+            MIN(price) AS min_price
+     FROM product_variants
+     WHERE product_id = $1 AND is_active = TRUE`,
+    [productId]
+  );
+  const agg = aggRes.rows[0];
+  const hasActiveVariants = Number(agg.active_count) > 0;
+
+  await client.query(
+    `UPDATE products
+     SET has_variants = $1,
+         stock_quantity = CASE WHEN $1 THEN $2 ELSE stock_quantity END,
+         price = CASE WHEN $1 AND $3::numeric IS NOT NULL THEN $3 ELSE price END
+     WHERE id = $4`,
+    [hasActiveVariants, Number(agg.total_stock), agg.min_price, productId]
+  );
+}
+
 export async function createProductWithImages(payload) {
   const createdId = await withTransaction(async (client) => {
+    const hasVariantsInput = Array.isArray(payload.variants) && payload.variants.length > 0;
     const res = await client.query(
       `INSERT INTO products (
-         category_id, name, slug, sku, short_description, description,
-         price, compare_at_price, stock_quantity, low_stock_threshold, is_featured, is_active
+         category_id, name, slug, sku, barcode, brand, short_description, description,
+         price, compare_at_price, cost_price, stock_quantity, low_stock_threshold,
+         status, weight, weight_unit, dimensions, seo_title, seo_description,
+         specifications, variant_options, has_variants, is_featured, is_active, deleted_at
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+       VALUES (
+         $1, $2, $3, $4, $5, $6, $7, $8,
+         $9, $10, $11, $12, $13,
+         $14, $15, $16, $17::jsonb, $18, $19,
+         $20::jsonb, $21::jsonb, $22, $23, $24, $25
+       )
        RETURNING id`,
       [
         payload.categoryId,
         payload.name.trim(),
         payload.slug,
         payload.sku.trim().toUpperCase(),
+        payload.barcode ? payload.barcode.trim() : null,
+        payload.brand ? payload.brand.trim() : null,
         payload.shortDescription ? payload.shortDescription.trim() : null,
         payload.description.trim(),
         payload.price,
         payload.compareAtPrice ?? null,
-        payload.stockQuantity,
+        payload.costPrice ?? null,
+        payload.stockQuantity ?? 0,
         payload.lowStockThreshold ?? 5,
+        payload.status,
+        payload.weight ?? null,
+        payload.weightUnit || 'kg',
+        payload.dimensions ? JSON.stringify(payload.dimensions) : null,
+        payload.seoTitle ? payload.seoTitle.trim() : null,
+        payload.seoDescription ? payload.seoDescription.trim() : null,
+        JSON.stringify(Array.isArray(payload.specifications) ? payload.specifications : []),
+        JSON.stringify(Array.isArray(payload.variantOptions) ? payload.variantOptions : []),
+        hasVariantsInput,
         Boolean(payload.isFeatured),
-        payload.isActive !== undefined ? Boolean(payload.isActive) : true,
+        Boolean(payload.isActive),
+        payload.deletedAt || null,
       ]
     );
     const productId = res.rows[0].id;
@@ -310,10 +589,16 @@ export async function createProductWithImages(payload) {
       await replaceProductImages(client, productId, payload.images, payload.name.trim());
     }
 
+    if (Array.isArray(payload.variants)) {
+      await syncProductVariants(client, productId, payload.variants, {
+        lowStockThreshold: payload.lowStockThreshold ?? 5,
+      });
+    }
+
     return productId;
   });
 
-  return findProductByIdOrSlug(createdId, { includeInactive: true });
+  return findProductByIdOrSlug(createdId, { includeInactive: true, includeCost: true });
 }
 
 export async function updateProductWithImages(productId, payload) {
@@ -322,31 +607,48 @@ export async function updateProductWithImages(productId, payload) {
     const current = currentRes.rows[0];
     if (!current) return false;
 
-    const nextIsActive =
-      payload.isActive !== undefined ? Boolean(payload.isActive) : current.is_active;
-    const nextDeletedAt = nextIsActive ? null : current.deleted_at || new Date();
-
     await client.query(
       `UPDATE products
        SET category_id         = $1,
            name                = $2,
            slug                = $3,
            sku                 = $4,
-           short_description   = $5,
-           description         = $6,
-           price               = $7,
-           compare_at_price    = $8,
-           stock_quantity      = $9,
-           low_stock_threshold = $10,
-           is_featured         = $11,
-           is_active           = $12,
-           deleted_at          = $13
-       WHERE id = $14`,
+           barcode             = $5,
+           brand               = $6,
+           short_description   = $7,
+           description         = $8,
+           price               = $9,
+           compare_at_price    = $10,
+           cost_price          = $11,
+           stock_quantity      = $12,
+           low_stock_threshold = $13,
+           status              = $14,
+           weight              = $15,
+           weight_unit         = $16,
+           dimensions          = $17::jsonb,
+           seo_title           = $18,
+           seo_description     = $19,
+           specifications      = $20::jsonb,
+           variant_options     = $21::jsonb,
+           is_featured         = $22,
+           is_active           = $23,
+           deleted_at          = $24
+       WHERE id = $25`,
       [
         payload.categoryId ?? current.category_id,
         payload.name !== undefined ? payload.name.trim() : current.name,
         payload.slug ?? current.slug,
         payload.sku !== undefined ? payload.sku.trim().toUpperCase() : current.sku,
+        payload.barcode !== undefined
+          ? payload.barcode
+            ? payload.barcode.trim()
+            : null
+          : current.barcode,
+        payload.brand !== undefined
+          ? payload.brand
+            ? payload.brand.trim()
+            : null
+          : current.brand,
         payload.shortDescription !== undefined
           ? payload.shortDescription
             ? payload.shortDescription.trim()
@@ -355,13 +657,40 @@ export async function updateProductWithImages(productId, payload) {
         payload.description !== undefined ? payload.description.trim() : current.description,
         payload.price !== undefined ? payload.price : current.price,
         payload.compareAtPrice !== undefined ? payload.compareAtPrice : current.compare_at_price,
+        payload.costPrice !== undefined ? payload.costPrice : current.cost_price,
         payload.stockQuantity !== undefined ? payload.stockQuantity : current.stock_quantity,
         payload.lowStockThreshold !== undefined
           ? payload.lowStockThreshold
           : current.low_stock_threshold,
+        payload.status ?? current.status,
+        payload.weight !== undefined ? payload.weight : current.weight,
+        payload.weightUnit ?? current.weight_unit,
+        payload.dimensions !== undefined
+          ? payload.dimensions
+            ? JSON.stringify(payload.dimensions)
+            : null
+          : current.dimensions
+            ? JSON.stringify(current.dimensions)
+            : null,
+        payload.seoTitle !== undefined
+          ? payload.seoTitle
+            ? payload.seoTitle.trim()
+            : null
+          : current.seo_title,
+        payload.seoDescription !== undefined
+          ? payload.seoDescription
+            ? payload.seoDescription.trim()
+            : null
+          : current.seo_description,
+        payload.specifications !== undefined
+          ? JSON.stringify(payload.specifications)
+          : JSON.stringify(current.specifications || []),
+        payload.variantOptions !== undefined
+          ? JSON.stringify(payload.variantOptions)
+          : JSON.stringify(current.variant_options || []),
         payload.isFeatured !== undefined ? Boolean(payload.isFeatured) : current.is_featured,
-        nextIsActive,
-        nextDeletedAt,
+        payload.isActive !== undefined ? Boolean(payload.isActive) : current.is_active,
+        payload.deletedAt !== undefined ? payload.deletedAt : current.deleted_at,
         productId,
       ]
     );
@@ -371,11 +700,17 @@ export async function updateProductWithImages(productId, payload) {
       await replaceProductImages(client, productId, payload.images, nextName);
     }
 
+    if (Array.isArray(payload.variants)) {
+      await syncProductVariants(client, productId, payload.variants, {
+        lowStockThreshold: payload.lowStockThreshold ?? current.low_stock_threshold,
+      });
+    }
+
     return true;
   });
 
   if (!exists) return null;
-  return findProductByIdOrSlug(productId, { includeInactive: true });
+  return findProductByIdOrSlug(productId, { includeInactive: true, includeCost: true });
 }
 
 export async function updateProductInventory(productId, { stockQuantity, lowStockThreshold }) {
@@ -389,12 +724,72 @@ export async function updateProductInventory(productId, { stockQuantity, lowStoc
   );
 
   if (res.rowCount === 0) return null;
-  return findProductByIdOrSlug(productId, { includeInactive: true });
+  return findProductByIdOrSlug(productId, { includeInactive: true, includeCost: true });
+}
+
+export async function bulkUpdateProductStatusModel(productIds, status) {
+  return withTransaction(async (client) => {
+    const productsRes = await client.query(
+      `SELECT id, name, sku, category_id, description, price, status, has_variants
+       FROM products
+       WHERE id = ANY($1::int[])`,
+      [productIds]
+    );
+
+    if (productsRes.rows.length === 0) {
+      throw new AppError(404, 'No matching products found.');
+    }
+
+    if (status === 'active') {
+      for (const p of productsRes.rows) {
+        if (!p.name || !p.sku || !p.category_id || !p.description || p.description.trim().length < 10 || Number(p.price) < 0) {
+          throw new AppError(
+            400,
+            `Product "${p.name || p.sku}" does not meet publish requirements (name, SKU, category, description >= 10 chars, non-negative price).`
+          );
+        }
+      }
+    }
+
+    const isActive = status === 'active';
+    const isArchived = status === 'archived';
+    const updateRes = await client.query(
+      `UPDATE products
+       SET status     = $1,
+           is_active  = $2,
+           deleted_at = CASE WHEN $4::boolean THEN COALESCE(deleted_at, NOW()) ELSE NULL END
+       WHERE id = ANY($3::int[])
+       RETURNING id`,
+      [status, isActive, productIds, isArchived]
+    );
+
+    return {
+      updatedCount: updateRes.rowCount,
+      productIds: updateRes.rows.map((r) => r.id),
+      status,
+    };
+  });
+}
+
+export async function bulkAssignProductCategoryModel(productIds, categoryId) {
+  const res = await query(
+    `UPDATE products
+     SET category_id = $1
+     WHERE id = ANY($2::int[])
+     RETURNING id`,
+    [categoryId, productIds]
+  );
+
+  return {
+    updatedCount: res.rowCount,
+    productIds: res.rows.map((r) => r.id),
+    categoryId,
+  };
 }
 
 /**
  * Safeguarded product deletion:
- * - Soft-deletes (is_active = FALSE, deleted_at = NOW()) if the product appears in any historical order.
+ * - Soft-deletes (status = 'archived', is_active = FALSE, deleted_at = NOW()) if ordered.
  * - Hard-deletes only when never ordered.
  */
 export async function deleteProductSafely(productId) {
@@ -410,7 +805,7 @@ export async function deleteProductSafely(productId) {
     if (orderRefRes.rows[0].has_orders) {
       await client.query(
         `UPDATE products
-         SET is_active = FALSE, deleted_at = NOW()
+         SET status = 'archived', is_active = FALSE, deleted_at = NOW()
          WHERE id = $1`,
         [productId]
       );

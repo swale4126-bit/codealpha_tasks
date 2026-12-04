@@ -428,6 +428,11 @@ export default function CheckoutPage() {
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-xs font-bold text-slate-900">{item.name}</p>
+                    {item.variantTitle && (
+                      <p className="truncate text-[11px] font-medium text-brand-700">
+                        {item.variantTitle}
+                      </p>
+                    )}
                     <p className="text-xs tabular-nums text-slate-500">
                       Qty: {item.quantity} &times; {formatMoney(item.price)}
                     </p>

@@ -5,21 +5,69 @@ import { getStoreSettings } from '../models/settingsModel.js';
 import {
   createProductWithImages,
   deleteProductSafely,
+  findDistinctBrands,
   findProductByIdOrSlug,
   findProducts,
   findRelatedProducts,
   updateProductWithImages,
 } from '../models/productModel.js';
 
+function resolveStatusFlags(payload, existing = null) {
+  let nextStatus;
+  if (payload.status !== undefined) {
+    nextStatus = payload.status;
+  } else if (payload.isActive !== undefined) {
+    nextStatus = payload.isActive ? 'active' : 'archived';
+  } else {
+    nextStatus = existing ? existing.status : 'active';
+  }
+
+  const nextIsActive = nextStatus === 'active';
+  const nextDeletedAt =
+    nextStatus === 'archived' ? existing?.deletedAt || new Date() : null;
+
+  return {
+    status: nextStatus,
+    isActive: nextIsActive,
+    deletedAt: nextDeletedAt,
+  };
+}
+
+function validatePublishReadiness({ name, sku, categoryId, description, price }) {
+  if (!name || !String(name).trim()) {
+    throw new AppError(400, 'Product name is required before publishing.');
+  }
+  if (!sku || !String(sku).trim()) {
+    throw new AppError(400, 'Product SKU is required before publishing.');
+  }
+  if (!categoryId) {
+    throw new AppError(400, 'Category is required before publishing.');
+  }
+  if (!description || String(description).trim().length < 10) {
+    throw new AppError(400, 'Product description (min 10 characters) is required before publishing.');
+  }
+  if (price === undefined || price === null || Number(price) < 0) {
+    throw new AppError(400, 'Valid non-negative price is required before publishing.');
+  }
+}
+
 export async function listStorefrontProducts(filters) {
   return findProducts({
     ...filters,
     includeInactive: false,
+    includeCost: false,
   });
 }
 
+export async function listCatalogBrands({ includeInactive = false } = {}) {
+  return findDistinctBrands({ includeInactive });
+}
+
 export async function getProductDetails(idOrSlug) {
-  const product = await findProductByIdOrSlug(idOrSlug, { includeInactive: false });
+  const product = await findProductByIdOrSlug(idOrSlug, {
+    includeInactive: false,
+    includeCost: false,
+  });
   if (!product) {
     throw new AppError(404, 'Product not found.');
   }
@@ -39,6 +87,11 @@ export async function addProduct(payload) {
     throw new AppError(400, 'Product name must contain alphanumeric characters.');
   }
 
+  const statusFlags = resolveStatusFlags(payload, null);
+  if (statusFlags.status === 'active') {
+    validatePublishReadiness(payload);
+  }
+
   const slug = `${baseSlug}-${slugify(payload.sku)}`;
   let resolvedLowStockThreshold = payload.lowStockThreshold;
   if (resolvedLowStockThreshold === undefined) {
@@ -48,13 +101,17 @@ export async function addProduct(payload) {
 
   return createProductWithImages({
     ...payload,
+    ...statusFlags,
     lowStockThreshold: resolvedLowStockThreshold,
     slug,
   });
 }
 
 export async function editProduct(id, payload) {
-  const existing = await findProductByIdOrSlug(id, { includeInactive: true });
+  const existing = await findProductByIdOrSlug(id, {
+    includeInactive: true,
+    includeCost: true,
+  });
   if (!existing) {
     throw new AppError(404, 'Product not found.');
   }
@@ -73,6 +130,17 @@ export async function editProduct(id, payload) {
     throw new AppError(400, 'compareAtPrice must be greater than or equal to price.');
   }
 
+  const statusFlags = resolveStatusFlags(payload, existing);
+  if (statusFlags.status === 'active') {
+    validatePublishReadiness({
+      name: payload.name ?? existing.name,
+      sku: payload.sku ?? existing.sku,
+      categoryId: payload.categoryId ?? existing.category.id,
+      description: payload.description ?? existing.description,
+      price: nextPrice,
+    });
+  }
+
   let nextSlug;
   if (payload.name !== undefined || payload.sku !== undefined) {
     const nextName = payload.name ?? existing.name;
@@ -82,6 +150,7 @@ export async function editProduct(id, payload) {
 
   return updateProductWithImages(id, {
     ...payload,
+    ...statusFlags,
     ...(nextSlug && { slug: nextSlug }),
   });
 }

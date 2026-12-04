@@ -51,18 +51,27 @@ export async function getCartByUserId(userId) {
   const res = await query(
     `SELECT ci.id AS item_id,
             ci.quantity,
+            ci.variant_id,
             p.id AS product_id,
             p.name,
             p.slug,
-            p.sku,
-            p.price,
-            p.compare_at_price,
-            p.stock_quantity,
+            COALESCE(pv.sku, p.sku) AS sku,
+            COALESCE(pv.price, p.price) AS price,
+            COALESCE(pv.compare_at_price, p.compare_at_price) AS compare_at_price,
+            CASE
+              WHEN ci.variant_id IS NOT NULL THEN COALESCE(pv.stock_quantity, 0)
+              ELSE p.stock_quantity
+            END AS stock_quantity,
+            p.status,
             p.is_active,
             p.deleted_at,
-            img.image_url AS primary_image
+            pv.title AS variant_title,
+            pv.option_values AS variant_options,
+            pv.is_active AS variant_is_active,
+            COALESCE(NULLIF(pv.image_url, ''), img.image_url) AS primary_image
      FROM cart_items ci
      JOIN products p ON p.id = ci.product_id
+     LEFT JOIN product_variants pv ON pv.id = ci.variant_id
      LEFT JOIN LATERAL (
        SELECT image_url
        FROM product_images pi
@@ -77,16 +86,25 @@ export async function getCartByUserId(userId) {
 
   const items = res.rows.map((row) => {
     const price = Number(row.price);
+    const variantValid = row.variant_id === null || Boolean(row.variant_is_active);
     return {
       itemId: row.item_id,
       productId: row.product_id,
+      variantId: row.variant_id || null,
+      variantTitle: row.variant_title || null,
+      variantOptions: row.variant_options || null,
       name: row.name,
       slug: row.slug,
       sku: row.sku,
       price,
       compareAtPrice: row.compare_at_price !== null ? Number(row.compare_at_price) : null,
       stockQuantity: row.stock_quantity,
-      isAvailable: row.is_active && row.deleted_at === null && row.stock_quantity > 0,
+      isAvailable:
+        row.status === 'active' &&
+        row.is_active &&
+        row.deleted_at === null &&
+        variantValid &&
+        row.stock_quantity > 0,
       primaryImage: row.primary_image || null,
       quantity: row.quantity,
       lineTotal: Number((price * row.quantity).toFixed(2)),
@@ -108,36 +126,75 @@ export async function getCartByUserId(userId) {
 
 export async function findCartItemByIdForUser(itemId, userId) {
   const res = await query(
-    `SELECT ci.id, ci.cart_id, ci.product_id, ci.quantity, p.stock_quantity, p.is_active, p.deleted_at, p.name
+    `SELECT ci.id,
+            ci.cart_id,
+            ci.product_id,
+            ci.variant_id,
+            ci.quantity,
+            CASE
+              WHEN ci.variant_id IS NOT NULL THEN COALESCE(pv.stock_quantity, 0)
+              ELSE p.stock_quantity
+            END AS stock_quantity,
+            p.status,
+            p.is_active,
+            p.deleted_at,
+            pv.is_active AS variant_is_active,
+            CASE
+              WHEN pv.title IS NOT NULL THEN p.name || ' (' || pv.title || ')'
+              ELSE p.name
+            END AS name
      FROM cart_items ci
      JOIN carts c ON c.id = ci.cart_id
      JOIN products p ON p.id = ci.product_id
+     LEFT JOIN product_variants pv ON pv.id = ci.variant_id
      WHERE ci.id = $1 AND c.user_id = $2`,
     [itemId, userId]
   );
   return res.rows[0] || null;
 }
 
-export async function findCartItemByProductForUser(productId, userId) {
+export async function findCartItemByProductForUser(productId, userId, variantId = null) {
   const res = await query(
     `SELECT ci.id, ci.quantity
      FROM cart_items ci
      JOIN carts c ON c.id = ci.cart_id
-     WHERE ci.product_id = $1 AND c.user_id = $2`,
-    [productId, userId]
+     WHERE ci.product_id = $1
+       AND c.user_id = $2
+       AND ci.variant_id IS NOT DISTINCT FROM $3`,
+    [productId, userId, variantId || null]
   );
   return res.rows[0] || null;
 }
 
-export async function upsertCartItemForUser(userId, productId, quantity) {
-  const cartId = await getOrCreateCartId(userId);
-  await query(
-    `INSERT INTO cart_items (cart_id, product_id, quantity)
-     VALUES ($1, $2, $3)
-     ON CONFLICT (cart_id, product_id)
-     DO UPDATE SET quantity = $3`,
-    [cartId, productId, quantity]
-  );
+export async function upsertCartItemForUser(userId, productId, quantity, variantId = null) {
+  await withTransaction(async (client) => {
+    const cartId = await getOrCreateCartId(userId, client);
+    const normalizedVariantId = variantId || null;
+
+    const existing = await client.query(
+      `SELECT id
+       FROM cart_items
+       WHERE cart_id = $1
+         AND product_id = $2
+         AND variant_id IS NOT DISTINCT FROM $3
+       FOR UPDATE`,
+      [cartId, productId, normalizedVariantId]
+    );
+
+    if (existing.rows[0]) {
+      await client.query(`UPDATE cart_items SET quantity = $1 WHERE id = $2`, [
+        quantity,
+        existing.rows[0].id,
+      ]);
+    } else {
+      await client.query(
+        `INSERT INTO cart_items (cart_id, product_id, variant_id, quantity)
+         VALUES ($1, $2, $3, $4)`,
+        [cartId, productId, normalizedVariantId, quantity]
+      );
+    }
+  });
+
   return getCartByUserId(userId);
 }
 
@@ -178,31 +235,63 @@ export async function mergeItemsIntoUserCart(userId, guestItems) {
 
     for (const item of guestItems) {
       const prodRes = await client.query(
-        `SELECT id, stock_quantity, is_active, deleted_at
+        `SELECT id, stock_quantity, status, is_active, deleted_at, has_variants
          FROM products
          WHERE id = $1`,
         [item.productId]
       );
       const product = prodRes.rows[0];
-      if (!product || !product.is_active || product.deleted_at !== null || product.stock_quantity <= 0) {
+      if (!product || product.status !== 'active' || !product.is_active || product.deleted_at !== null) {
+        continue;
+      }
+
+      let resolvedVariantId = item.variantId ? Number(item.variantId) : null;
+      let availableStock = product.stock_quantity;
+
+      if (resolvedVariantId) {
+        const varRes = await client.query(
+          `SELECT id, stock_quantity, is_active
+           FROM product_variants
+           WHERE id = $1 AND product_id = $2`,
+          [resolvedVariantId, product.id]
+        );
+        const variant = varRes.rows[0];
+        if (!variant || !variant.is_active || variant.stock_quantity <= 0) {
+          continue;
+        }
+        availableStock = variant.stock_quantity;
+      } else if (product.has_variants) {
+        // Cannot guess variant on merge if parent product uses variants
+        continue;
+      } else if (availableStock <= 0) {
         continue;
       }
 
       const existingRes = await client.query(
-        `SELECT quantity FROM cart_items WHERE cart_id = $1 AND product_id = $2`,
-        [cartId, item.productId]
+        `SELECT id, quantity
+         FROM cart_items
+         WHERE cart_id = $1
+           AND product_id = $2
+           AND variant_id IS NOT DISTINCT FROM $3`,
+        [cartId, item.productId, resolvedVariantId]
       );
-      const currentQty = existingRes.rows[0]?.quantity || 0;
-      const mergedQty = Math.min(currentQty + Number(item.quantity), product.stock_quantity);
+      const existingRow = existingRes.rows[0];
+      const currentQty = existingRow?.quantity || 0;
+      const mergedQty = Math.min(currentQty + Number(item.quantity), availableStock);
 
       if (mergedQty > 0) {
-        await client.query(
-          `INSERT INTO cart_items (cart_id, product_id, quantity)
-           VALUES ($1, $2, $3)
-           ON CONFLICT (cart_id, product_id)
-           DO UPDATE SET quantity = $3`,
-          [cartId, item.productId, mergedQty]
-        );
+        if (existingRow) {
+          await client.query(`UPDATE cart_items SET quantity = $1 WHERE id = $2`, [
+            mergedQty,
+            existingRow.id,
+          ]);
+        } else {
+          await client.query(
+            `INSERT INTO cart_items (cart_id, product_id, variant_id, quantity)
+             VALUES ($1, $2, $3, $4)`,
+            [cartId, item.productId, resolvedVariantId, mergedQty]
+          );
+        }
       }
     }
   });

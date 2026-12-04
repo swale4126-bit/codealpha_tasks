@@ -2,6 +2,7 @@ import { Router } from 'express';
 import {
   createProductHandler,
   deleteProductHandler,
+  getProductBrands,
   getProductByIdOrSlug,
   getProducts,
   updateProductHandler,
@@ -21,6 +22,7 @@ const router = Router();
 
 // Public storefront product endpoints
 router.get('/', listProductsQueryValidation, validateRequest, getProducts);
+router.get('/brands', getProductBrands);
 
 // Nested product review endpoints (placed before /:idOrSlug so /:id/reviews matches cleanly)
 router.get('/:id/reviews', reviewProductIdParamValidation, validateRequest, getProductReviews);

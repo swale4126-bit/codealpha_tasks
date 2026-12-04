@@ -1,4 +1,5 @@
 import pool, { withTransaction } from '../config/db.js';
+import { restoreOrderInventory } from './orderModel.js';
 
 /**
  * High-level KPI metrics for Admin Dashboard
@@ -333,19 +334,7 @@ export async function updateOrderStatusModel(orderId, nextStatus) {
 
     // If cancelling, restore inventory and update payment
     if (nextStatus === 'cancelled') {
-      const itemsRes = await client.query(
-        `SELECT product_id, quantity FROM order_items WHERE order_id = $1;`,
-        [orderId]
-      );
-
-      for (const item of itemsRes.rows) {
-        await client.query(
-          `UPDATE products 
-           SET stock_quantity = stock_quantity + $1, updated_at = NOW() 
-           WHERE id = $2;`,
-          [item.quantity, item.product_id]
-        );
-      }
+      await restoreOrderInventory(client, orderId);
 
       if (currentOrder.payment_status) {
         const nextPaymentStatus =
