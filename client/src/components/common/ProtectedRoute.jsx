@@ -3,7 +3,7 @@ import useAuth from '../../hooks/useAuth.js';
 import { LoadingSpinner } from './StateBlocks.jsx';
 
 export default function ProtectedRoute({ children, requireAdmin = false }) {
-  const { isAuthenticated, isAdmin, loading } = useAuth();
+  const { isAuthenticated, isAdmin, isBackoffice, loading } = useAuth();
   const location = useLocation();
 
   if (loading) {
@@ -14,7 +14,7 @@ export default function ProtectedRoute({ children, requireAdmin = false }) {
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
-  if (requireAdmin && !isAdmin) {
+  if (requireAdmin && !isAdmin && !isBackoffice) {
     return <Navigate to="/" replace />;
   }
 

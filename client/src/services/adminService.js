@@ -126,3 +126,55 @@ export async function updateAdminCoupon(couponId, payload) {
   const response = await api.patch(`/admin/coupons/${couponId}`, payload);
   return response.data.data.coupon;
 }
+
+export async function getAdminCustomerDetail(customerId) {
+  const response = await api.get(`/admin/customers/${customerId}`);
+  return response.data.data.customer;
+}
+
+export async function updateAdminCustomerNotes(customerId, adminNotes) {
+  const response = await api.patch(`/admin/customers/${customerId}/notes`, { adminNotes });
+  return response.data.data.customer;
+}
+
+export async function getAdminReviews(params = {}) {
+  const cleanParams = Object.fromEntries(
+    Object.entries(params).filter(([, v]) => v !== '' && v !== null && v !== undefined)
+  );
+  const response = await api.get('/admin/reviews', { params: cleanParams });
+  return {
+    reviews: response.data.data.reviews,
+    meta: response.data.meta,
+  };
+}
+
+export async function moderateAdminReview(reviewId, payload) {
+  const response = await api.patch(`/admin/reviews/${reviewId}`, payload);
+  return response.data.data.review;
+}
+
+export async function getAdminStaff() {
+  const response = await api.get('/admin/staff');
+  return response.data.data;
+}
+
+export async function createAdminStaff(payload) {
+  const response = await api.post('/admin/staff', payload);
+  return response.data.data.staff;
+}
+
+export async function updateAdminStaff(staffId, payload) {
+  const response = await api.patch(`/admin/staff/${staffId}`, payload);
+  return response.data.data.staff;
+}
+
+export async function getAdminAuditLogs(params = {}) {
+  const cleanParams = Object.fromEntries(
+    Object.entries(params).filter(([, v]) => v !== '' && v !== null && v !== undefined)
+  );
+  const response = await api.get('/admin/audit-logs', { params: cleanParams });
+  return {
+    logs: response.data.data.logs,
+    meta: response.data.meta,
+  };
+}

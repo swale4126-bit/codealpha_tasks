@@ -1,4 +1,5 @@
 import AppError from '../utils/AppError.js';
+import { userHasAnyPermission } from '../utils/permissions.js';
 import { findProductByIdOrSlug } from '../models/productModel.js';
 import {
   createReview,
@@ -38,8 +39,8 @@ export async function removeReview(reviewId, currentUser) {
   }
 
   const isOwner = review.userId === currentUser.id;
-  const isAdmin = currentUser.role === 'admin';
-  if (!isOwner && !isAdmin) {
+  const isModerator = userHasAnyPermission(currentUser, ['reviews.moderate']);
+  if (!isOwner && !isModerator) {
     throw new AppError(403, 'You do not have permission to delete this review.');
   }
 

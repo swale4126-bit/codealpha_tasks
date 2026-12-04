@@ -68,6 +68,21 @@ export function AuthProvider({ children }) {
     clearSession();
   }, [clearSession]);
 
+  const isBackoffice =
+    user?.role === 'admin' || user?.role === 'manager' || user?.role === 'staff';
+
+  const hasPermission = useCallback(
+    (...requiredPermissions) => {
+      if (!user) return false;
+      if (user.role === 'admin') return true;
+      if (!isBackoffice) return false;
+      if (!requiredPermissions || requiredPermissions.length === 0) return true;
+      const perms = Array.isArray(user.permissions) ? user.permissions : [];
+      return requiredPermissions.some((p) => perms.includes(p));
+    },
+    [user, isBackoffice]
+  );
+
   const value = useMemo(
     () => ({
       user,
@@ -75,13 +90,15 @@ export function AuthProvider({ children }) {
       loading,
       isAuthenticated: Boolean(user && token),
       isAdmin: user?.role === 'admin',
+      isBackoffice,
+      hasPermission,
       login,
       register,
       logout,
       refreshUser,
       setUser,
     }),
-    [user, token, loading, login, register, logout, refreshUser]
+    [user, token, loading, isBackoffice, hasPermission, login, register, logout, refreshUser]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

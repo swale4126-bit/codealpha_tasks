@@ -1,14 +1,19 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Mail, Phone, RefreshCw, Search, UserCheck, UserX } from 'lucide-react';
-import { getAdminCustomers, updateAdminCustomerStatus } from '../../services/adminService.js';
+import { Eye, Mail, Phone, RefreshCw, Search, ShieldCheck, UserCheck, UserX, X } from 'lucide-react';
+import {
+  getAdminCustomerDetail,
+  getAdminCustomers,
+  updateAdminCustomerNotes,
+  updateAdminCustomerStatus,
+} from '../../services/adminService.js';
 import useToast from '../../hooks/useToast.js';
 import useDebounce from '../../hooks/useDebounce.js';
 import useSettings from '../../hooks/useSettings.js';
-import { extractApiError, formatDate } from '../../utils/formatters.js';
+import { extractApiError, formatDate, formatDateTime } from '../../utils/formatters.js';
 import Badge from '../../components/common/Badge.jsx';
 import Button from '../../components/common/Button.jsx';
 import ConfirmDialog from '../../components/common/ConfirmDialog.jsx';
-import { Input } from '../../components/common/FormField.jsx';
+import { Input, Textarea } from '../../components/common/FormField.jsx';
 import Pagination from '../../components/common/Pagination.jsx';
 import { EmptyState, ErrorState, LoadingSpinner } from '../../components/common/StateBlocks.jsx';
 
@@ -25,6 +30,11 @@ export default function AdminCustomersPage() {
   const [page, setPage] = useState(1);
   const [togglingId, setTogglingId] = useState(null);
   const [confirmTarget, setConfirmTarget] = useState(null);
+
+  const [inspectedCustomer, setInspectedCustomer] = useState(null);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [notesInput, setNotesInput] = useState('');
+  const [savingNotes, setSavingNotes] = useState(false);
 
   const loadCustomers = useCallback(async () => {
     setLoading(true);
@@ -65,6 +75,40 @@ export default function AdminCustomersPage() {
       toast.error(extractApiError(err, 'Failed to update customer status.'));
     } finally {
       setTogglingId(null);
+    }
+  };
+
+  const handleInspectCustomer = async (customer) => {
+    setInspectedCustomer(customer);
+    setNotesInput(customer.adminNotes || '');
+    setLoadingDetail(true);
+    try {
+      const detail = await getAdminCustomerDetail(customer.id);
+      setInspectedCustomer(detail);
+      setNotesInput(detail.adminNotes || '');
+    } catch (err) {
+      toast.error(extractApiError(err, 'Failed to load full customer profile.'));
+    } finally {
+      setLoadingDetail(false);
+    }
+  };
+
+  const handleSaveNotes = async (e) => {
+    e.preventDefault();
+    if (!inspectedCustomer) return;
+    setSavingNotes(true);
+    try {
+      await updateAdminCustomerNotes(inspectedCustomer.id, notesInput);
+      const nextNotes = notesInput.trim() || null;
+      setInspectedCustomer((prev) => ({ ...prev, adminNotes: nextNotes }));
+      setCustomers((prev) =>
+        prev.map((c) => (c.id === inspectedCustomer.id ? { ...c, adminNotes: nextNotes } : c))
+      );
+      toast.success('Internal customer notes updated.');
+    } catch (err) {
+      toast.error(extractApiError(err, 'Failed to save customer notes.'));
+    } finally {
+      setSavingNotes(false);
     }
   };
 
@@ -164,37 +208,57 @@ export default function AdminCustomersPage() {
                       {formatMoney(c.lifetimeSpend)}
                     </td>
                     <td className="px-4 py-3">
-                      {c.isActive ? (
-                        <Badge variant="success">Active</Badge>
-                      ) : (
-                        <Badge variant="danger">Suspended</Badge>
-                      )}
+                      <div className="flex flex-col items-start gap-1">
+                        {c.isActive ? (
+                          <Badge variant="success">Active</Badge>
+                        ) : (
+                          <Badge variant="danger">Suspended</Badge>
+                        )}
+                        <span
+                          className={`inline-flex items-center gap-1 text-[10px] font-semibold ${
+                            c.emailVerified ? 'text-emerald-700' : 'text-amber-700'
+                          }`}
+                        >
+                          <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                          {c.emailVerified ? 'Verified' : 'Unverified'}
+                        </span>
+                      </div>
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap text-slate-500">
                       {formatDate(c.createdAt)}
                     </td>
                     <td className="px-4 py-3 text-right">
-                      <Button
-                        size="sm"
-                        variant={c.isActive ? 'outline' : 'primary'}
-                        loading={togglingId === c.id}
-                        onClick={() => setConfirmTarget(c)}
-                        className={
-                          c.isActive ? 'text-red-600 hover:border-red-300 hover:bg-red-50' : ''
-                        }
-                      >
-                        {c.isActive ? (
-                          <>
-                            <UserX className="h-3.5 w-3.5" aria-hidden="true" />
-                            Suspend
-                          </>
-                        ) : (
-                          <>
-                            <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                            Reactivate
-                          </>
-                        )}
-                      </Button>
+                      <div className="inline-flex items-center gap-1.5">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => handleInspectCustomer(c)}
+                        >
+                          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                          Inspect
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant={c.isActive ? 'outline' : 'primary'}
+                          loading={togglingId === c.id}
+                          onClick={() => setConfirmTarget(c)}
+                          className={
+                            c.isActive ? 'text-red-600 hover:border-red-300 hover:bg-red-50' : ''
+                          }
+                        >
+                          {c.isActive ? (
+                            <>
+                              <UserX className="h-3.5 w-3.5" aria-hidden="true" />
+                              Suspend
+                            </>
+                          ) : (
+                            <>
+                              <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                              Reactivate
+                            </>
+                          )}
+                        </Button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -211,6 +275,115 @@ export default function AdminCustomersPage() {
               onPageChange={setPage}
               className="mt-0"
             />
+          </div>
+        </div>
+      )}
+
+      {inspectedCustomer && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs"
+        >
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-stone-200 bg-white p-6 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-stone-200 pb-3">
+              <div>
+                <p className="font-mono text-xs text-slate-400">Customer #{inspectedCustomer.id}</p>
+                <h2 className="font-display text-lg font-bold text-slate-900">
+                  {inspectedCustomer.fullName}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectedCustomer(null)}
+                className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-stone-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {loadingDetail ? (
+              <LoadingSpinner label="Loading customer dossier..." />
+            ) : (
+              <div className="mt-4 space-y-4 text-xs">
+                <div className="grid grid-cols-1 gap-3 rounded-xl border border-stone-200 bg-stone-50 p-4 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <p className="font-semibold text-slate-900">{inspectedCustomer.email}</p>
+                    <p className="text-slate-600">{inspectedCustomer.phone || 'No phone on file'}</p>
+                    <p className="text-slate-500">
+                      Last Sign-In:{' '}
+                      {inspectedCustomer.lastLoginAt
+                        ? formatDateTime(inspectedCustomer.lastLoginAt)
+                        : 'No recorded login'}
+                    </p>
+                  </div>
+                  <div className="space-y-1 sm:text-right">
+                    <p className="font-bold text-slate-900">
+                      Lifetime Spend: {formatMoney(inspectedCustomer.lifetimeSpend)}
+                    </p>
+                    <p className="text-slate-600">{inspectedCustomer.totalOrders} total order(s)</p>
+                    <Badge variant={inspectedCustomer.emailVerified ? 'success' : 'warning'}>
+                      {inspectedCustomer.emailVerified ? 'Email Verified' : 'Unverified Email'}
+                    </Badge>
+                  </div>
+                </div>
+
+                {inspectedCustomer.recentOrders && inspectedCustomer.recentOrders.length > 0 && (
+                  <div className="rounded-xl border border-stone-200 p-4">
+                    <p className="font-bold text-slate-900">Recent Orders</p>
+                    <div className="mt-2 divide-y divide-stone-100">
+                      {inspectedCustomer.recentOrders.map((ord) => (
+                        <div
+                          key={ord.id}
+                          className="flex items-center justify-between gap-2 py-2"
+                        >
+                          <div>
+                            <span className="font-mono font-bold text-slate-900">
+                              {ord.orderNumber}
+                            </span>
+                            <span className="ml-2 text-slate-400">
+                              {formatDate(ord.createdAt)}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <Badge variant="brand" className="uppercase">
+                              {ord.status}
+                            </Badge>
+                            <span className="font-display font-bold text-slate-900">
+                              {formatMoney(ord.totalAmount)}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <form onSubmit={handleSaveNotes} className="space-y-2.5">
+                  <Textarea
+                    id="customer-admin-notes"
+                    label="Internal Staff Notes"
+                    rows={3}
+                    value={notesInput}
+                    onChange={(e) => setNotesInput(e.target.value)}
+                    placeholder="VIP status, delivery preferences, support escalation notes..."
+                  />
+                  <div className="flex justify-end gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setInspectedCustomer(null)}
+                    >
+                      Close
+                    </Button>
+                    <Button type="submit" size="sm" loading={savingNotes}>
+                      Save Notes
+                    </Button>
+                  </div>
+                </form>
+              </div>
+            )}
           </div>
         </div>
       )}

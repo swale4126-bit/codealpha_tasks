@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { MapPin, Plus, Star, Trash2 } from 'lucide-react';
+import { MapPin, Plus, ShieldCheck, Star, Trash2 } from 'lucide-react';
 import useAuth from '../../hooks/useAuth.js';
 import useToast from '../../hooks/useToast.js';
-import { updatePasswordRequest, updateProfileRequest } from '../../services/authService.js';
+import {
+  requestEmailVerificationRequest,
+  updatePasswordRequest,
+  updateProfileRequest,
+  verifyEmailRequest,
+} from '../../services/authService.js';
 import {
   createAddress,
   deleteAddress,
@@ -69,6 +74,44 @@ export default function ProfilePage() {
   const [savingAddress, setSavingAddress] = useState(false);
   const [addressToDelete, setAddressToDelete] = useState(null);
   const [deletingAddress, setDeletingAddress] = useState(false);
+
+  // Email verification state
+  const [verifyTokenInput, setVerifyTokenInput] = useState('');
+  const [requestingVerify, setRequestingVerify] = useState(false);
+  const [confirmingVerify, setConfirmingVerify] = useState(false);
+
+  const handleRequestVerification = async () => {
+    setRequestingVerify(true);
+    try {
+      const data = await requestEmailVerificationRequest();
+      if (data?.verificationToken) {
+        setVerifyTokenInput(data.verificationToken);
+        toast.success('Verification token generated (autofilled for demo confirmation).');
+      } else {
+        toast.info('Verification request processed.');
+      }
+    } catch (err) {
+      toast.error(extractApiError(err, 'Failed to request email verification.'));
+    } finally {
+      setRequestingVerify(false);
+    }
+  };
+
+  const handleVerifyEmail = async (e) => {
+    e.preventDefault();
+    if (!verifyTokenInput.trim()) return;
+    setConfirmingVerify(true);
+    try {
+      const updatedUser = await verifyEmailRequest(verifyTokenInput.trim());
+      setUser(updatedUser);
+      setVerifyTokenInput('');
+      toast.success('Email address verified!');
+    } catch (err) {
+      toast.error(extractApiError(err, 'Verification failed.'));
+    } finally {
+      setConfirmingVerify(false);
+    }
+  };
 
   const loadAddresses = useCallback(async () => {
     setLoadingAddresses(true);
@@ -390,50 +433,101 @@ export default function ProfilePage() {
         )}
 
         {activeTab === 'security' && (
-          <form
-            onSubmit={handlePasswordSave}
-            className="max-w-xl space-y-4 rounded-2xl border border-stone-200 bg-white p-5 sm:p-6"
-          >
-            <h2 className="text-lg font-bold text-slate-900">Change Password</h2>
-            <Input
-              label="Current Password"
-              type="password"
-              required
-              autoComplete="current-password"
-              value={pwdForm.currentPassword}
-              onChange={(e) => setPwdForm((p) => ({ ...p, currentPassword: e.target.value }))}
-            />
-            <Input
-              label="New Password"
-              type="password"
-              required
-              minLength={8}
-              autoComplete="new-password"
-              value={pwdForm.newPassword}
-              onChange={(e) => {
-                setPwdForm((p) => ({ ...p, newPassword: e.target.value }));
-                if (pwdError) setPwdError('');
-              }}
-              placeholder="Min 8 chars, uppercase, lowercase & number"
-              hint="Include uppercase, lowercase, and a number."
-            />
-            <Input
-              label="Confirm New Password"
-              type="password"
-              required
-              minLength={8}
-              autoComplete="new-password"
-              value={pwdForm.confirmPassword}
-              error={pwdError}
-              onChange={(e) => {
-                setPwdForm((p) => ({ ...p, confirmPassword: e.target.value }));
-                if (pwdError) setPwdError('');
-              }}
-            />
-            <Button type="submit" loading={savingPwd}>
-              Update Password
-            </Button>
-          </form>
+          <div className="max-w-xl space-y-5">
+            <div className="rounded-2xl border border-stone-200 bg-white p-5 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="h-5 w-5 text-brand-600" aria-hidden="true" />
+                  <h2 className="text-base font-bold text-slate-900">Email Verification</h2>
+                </div>
+                <Badge variant={user?.emailVerified ? 'success' : 'warning'}>
+                  {user?.emailVerified ? 'Verified' : 'Unverified'}
+                </Badge>
+              </div>
+              <p className="mt-1.5 text-xs text-slate-500">
+                Primary email: <strong className="text-slate-700">{user?.email}</strong>
+              </p>
+
+              {!user?.emailVerified && (
+                <div className="mt-4 space-y-3">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    loading={requestingVerify}
+                    onClick={handleRequestVerification}
+                  >
+                    Generate Verification Token
+                  </Button>
+
+                  <form onSubmit={handleVerifyEmail} className="flex flex-wrap items-end gap-2">
+                    <div className="flex-1 min-w-44">
+                      <Input
+                        label="Verification Token"
+                        value={verifyTokenInput}
+                        onChange={(e) => setVerifyTokenInput(e.target.value)}
+                        placeholder="Paste token"
+                        inputClassName="h-9 font-mono text-xs"
+                      />
+                    </div>
+                    <Button
+                      type="submit"
+                      size="sm"
+                      loading={confirmingVerify}
+                      disabled={!verifyTokenInput.trim()}
+                    >
+                      Verify Email
+                    </Button>
+                  </form>
+                </div>
+              )}
+            </div>
+
+            <form
+              onSubmit={handlePasswordSave}
+              className="space-y-4 rounded-2xl border border-stone-200 bg-white p-5 sm:p-6"
+            >
+              <h2 className="text-lg font-bold text-slate-900">Change Password</h2>
+              <Input
+                label="Current Password"
+                type="password"
+                required
+                autoComplete="current-password"
+                value={pwdForm.currentPassword}
+                onChange={(e) => setPwdForm((p) => ({ ...p, currentPassword: e.target.value }))}
+              />
+              <Input
+                label="New Password"
+                type="password"
+                required
+                minLength={8}
+                autoComplete="new-password"
+                value={pwdForm.newPassword}
+                onChange={(e) => {
+                  setPwdForm((p) => ({ ...p, newPassword: e.target.value }));
+                  if (pwdError) setPwdError('');
+                }}
+                placeholder="Min 8 chars, uppercase, lowercase & number"
+                hint="Include uppercase, lowercase, and a number."
+              />
+              <Input
+                label="Confirm New Password"
+                type="password"
+                required
+                minLength={8}
+                autoComplete="new-password"
+                value={pwdForm.confirmPassword}
+                error={pwdError}
+                onChange={(e) => {
+                  setPwdForm((p) => ({ ...p, confirmPassword: e.target.value }));
+                  if (pwdError) setPwdError('');
+                }}
+              />
+              <Button type="submit" loading={savingPwd}>
+                Update Password
+              </Button>
+            </form>
+          </div>
         )}
       </div>
 

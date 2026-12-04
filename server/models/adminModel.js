@@ -7,7 +7,7 @@ import { commitOrderFulfillmentInventory, restoreOrderInventory } from './orderM
  * High-level KPI metrics for Admin Dashboard
  */
 export async function fetchDashboardMetrics() {
-  const [revenueRes, ordersCountRes, customersCountRes, lowStockCountRes, statusBreakdownRes, recentOrdersRes, lowStockItemsRes] =
+  const [revenueRes, ordersCountRes, customersCountRes, lowStockCountRes, statusBreakdownRes, recentOrdersRes, lowStockItemsRes, operationalRes] =
     await Promise.all([
       // Gross settled revenue (orders not cancelled with settled/collected payments, net of refunds)
       pool.query(`
@@ -72,8 +72,24 @@ export async function fetchDashboardMetrics() {
         ORDER BY p.stock_quantity ASC
         LIMIT 5;
       `),
+      // Operational action queue & financial adjustments summary
+      pool.query(`
+        SELECT
+          (SELECT COUNT(*)::int FROM payments p JOIN orders o ON o.id = p.order_id
+           WHERE p.payment_method = 'cash_on_delivery' AND p.payment_status = 'pending' AND o.status != 'cancelled') AS pending_cod_count,
+          (SELECT COALESCE(SUM(p.amount), 0)::numeric(12,2) FROM payments p JOIN orders o ON o.id = p.order_id
+           WHERE p.payment_method = 'cash_on_delivery' AND p.payment_status = 'pending' AND o.status != 'cancelled') AS pending_cod_amount,
+          (SELECT COUNT(*)::int FROM orders
+           WHERE status != 'cancelled' AND fulfillment_status IN ('unfulfilled', 'partially_fulfilled')) AS unfulfilled_orders_count,
+          (SELECT COUNT(*)::int FROM returns WHERE status IN ('requested', 'approved', 'received')) AS open_returns_count,
+          (SELECT COUNT(*)::int FROM reviews WHERE status IN ('pending', 'hidden', 'flagged')) AS moderated_reviews_count,
+          (SELECT COUNT(*)::int FROM coupons WHERE is_active = TRUE) AS active_coupons_count,
+          (SELECT COALESCE(SUM(p.refunded_amount), 0)::numeric(12,2) FROM payments p) AS total_refunds_amount,
+          (SELECT COALESCE(SUM(o.discount_amount), 0)::numeric(12,2) FROM orders o WHERE o.status != 'cancelled') AS total_discounts_amount;
+      `),
     ]);
 
+  const op = operationalRes.rows[0] || {};
   const statusMap = {
     pending: 0,
     confirmed: 0,
@@ -92,6 +108,16 @@ export async function fetchDashboardMetrics() {
       totalOrders: ordersCountRes.rows[0].total_orders,
       activeCustomers: customersCountRes.rows[0].total_customers,
       lowStockProducts: lowStockCountRes.rows[0].low_stock_count,
+    },
+    operational: {
+      pendingCodCount: Number(op.pending_cod_count || 0),
+      pendingCodAmount: parseFloat(op.pending_cod_amount || 0),
+      unfulfilledOrdersCount: Number(op.unfulfilled_orders_count || 0),
+      openReturnsCount: Number(op.open_returns_count || 0),
+      moderatedReviewsCount: Number(op.moderated_reviews_count || 0),
+      activeCouponsCount: Number(op.active_coupons_count || 0),
+      totalRefundsAmount: parseFloat(op.total_refunds_amount || 0),
+      totalDiscountsAmount: parseFloat(op.total_discounts_amount || 0),
     },
     ordersByStatus: statusMap,
     recentOrders: recentOrdersRes.rows.map((row) => ({
@@ -492,13 +518,16 @@ export async function findAdminCustomers({ search, page = 1, limit = 15 }) {
       u.email,
       u.phone,
       u.is_active,
+      u.email_verified,
+      u.last_login_at,
+      u.admin_notes,
       u.created_at,
       COUNT(DISTINCT o.id)::int AS total_orders,
       COALESCE(SUM(CASE WHEN o.status != 'cancelled' THEN o.total_amount ELSE 0 END), 0)::numeric(12, 2) AS lifetime_spend
     FROM users u
     LEFT JOIN orders o ON o.user_id = u.id
     ${whereClause}
-    GROUP BY u.id, u.full_name, u.email, u.phone, u.is_active, u.created_at
+    GROUP BY u.id, u.full_name, u.email, u.phone, u.is_active, u.email_verified, u.last_login_at, u.admin_notes, u.created_at
     ORDER BY u.created_at DESC
     LIMIT $${dataParams.length - 1} OFFSET $${dataParams.length};
   `;
@@ -512,6 +541,9 @@ export async function findAdminCustomers({ search, page = 1, limit = 15 }) {
       email: row.email,
       phone: row.phone,
       isActive: row.is_active,
+      emailVerified: Boolean(row.email_verified),
+      lastLoginAt: row.last_login_at || null,
+      adminNotes: row.admin_notes || null,
       createdAt: row.created_at,
       totalOrders: row.total_orders,
       lifetimeSpend: parseFloat(row.lifetime_spend),
@@ -523,6 +555,91 @@ export async function findAdminCustomers({ search, page = 1, limit = 15 }) {
       totalPages: Math.ceil(total / limit) || 1,
     },
   };
+}
+
+export async function findAdminCustomerDetail(customerId) {
+  const userRes = await pool.query(
+    `SELECT u.id, u.full_name, u.email, u.phone, u.is_active, u.email_verified,
+            u.verified_at, u.last_login_at, u.admin_notes, u.created_at, u.updated_at,
+            COUNT(DISTINCT o.id)::int AS total_orders,
+            COALESCE(SUM(CASE WHEN o.status != 'cancelled' THEN o.total_amount ELSE 0 END), 0)::numeric(12, 2) AS lifetime_spend
+     FROM users u
+     LEFT JOIN orders o ON o.user_id = u.id
+     WHERE u.id = $1 AND u.role = 'customer'
+     GROUP BY u.id`,
+    [customerId]
+  );
+  const c = userRes.rows[0];
+  if (!c) return null;
+
+  const [addrRes, ordersRes] = await Promise.all([
+    pool.query(
+      `SELECT id, label, recipient_name, phone, street_line1, street_line2,
+              city, state, postal_code, country, is_default
+       FROM addresses WHERE user_id = $1 ORDER BY is_default DESC, id DESC`,
+      [customerId]
+    ),
+    pool.query(
+      `SELECT o.id, o.order_number, o.total_amount, o.status, o.fulfillment_status,
+              o.return_status, o.created_at, p.payment_status, p.payment_method
+       FROM orders o
+       LEFT JOIN payments p ON p.order_id = o.id
+       WHERE o.user_id = $1
+       ORDER BY o.created_at DESC
+       LIMIT 10`,
+      [customerId]
+    ),
+  ]);
+
+  return {
+    id: c.id,
+    fullName: c.full_name,
+    email: c.email,
+    phone: c.phone,
+    isActive: c.is_active,
+    emailVerified: Boolean(c.email_verified),
+    verifiedAt: c.verified_at || null,
+    lastLoginAt: c.last_login_at || null,
+    adminNotes: c.admin_notes || null,
+    createdAt: c.created_at,
+    totalOrders: c.total_orders,
+    lifetimeSpend: parseFloat(c.lifetime_spend),
+    addresses: addrRes.rows.map((a) => ({
+      id: a.id,
+      label: a.label,
+      recipientName: a.recipient_name,
+      phone: a.phone,
+      streetLine1: a.street_line1,
+      streetLine2: a.street_line2,
+      city: a.city,
+      state: a.state,
+      postalCode: a.postal_code,
+      country: a.country,
+      isDefault: a.is_default,
+    })),
+    recentOrders: ordersRes.rows.map((o) => ({
+      id: o.id,
+      orderNumber: o.order_number,
+      totalAmount: parseFloat(o.total_amount),
+      status: o.status,
+      fulfillmentStatus: o.fulfillment_status,
+      returnStatus: o.return_status,
+      paymentStatus: o.payment_status || 'pending',
+      paymentMethod: o.payment_method || 'cash_on_delivery',
+      createdAt: o.created_at,
+    })),
+  };
+}
+
+export async function setCustomerAdminNotes(customerId, adminNotes) {
+  const res = await pool.query(
+    `UPDATE users
+     SET admin_notes = $1, updated_at = NOW()
+     WHERE id = $2 AND role = 'customer'
+     RETURNING id, full_name, email, admin_notes, updated_at`,
+    [adminNotes?.trim() || null, customerId]
+  );
+  return res.rows[0] || null;
 }
 
 /**

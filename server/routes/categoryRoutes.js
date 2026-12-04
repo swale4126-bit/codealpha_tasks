@@ -6,7 +6,7 @@ import {
   getCategory,
   updateCategoryHandler,
 } from '../controllers/categoryController.js';
-import { authenticate, authorize } from '../middleware/authMiddleware.js';
+import { authenticate, authorizePermission } from '../middleware/authMiddleware.js';
 import validateRequest from '../middleware/validateRequest.js';
 import {
   categoryIdParamValidation,
@@ -20,11 +20,11 @@ const router = Router();
 router.get('/', getCategories);
 router.get('/:slug', getCategory);
 
-// Admin-only management endpoints
+// Backoffice management endpoints
 router.post(
   '/',
   authenticate,
-  authorize('admin'),
+  authorizePermission('catalog.manage'),
   createCategoryValidation,
   validateRequest,
   createCategoryHandler
@@ -32,7 +32,7 @@ router.post(
 router.put(
   '/:id',
   authenticate,
-  authorize('admin'),
+  authorizePermission('catalog.manage'),
   categoryIdParamValidation,
   updateCategoryValidation,
   validateRequest,
@@ -41,7 +41,7 @@ router.put(
 router.delete(
   '/:id',
   authenticate,
-  authorize('admin'),
+  authorizePermission('catalog.manage'),
   categoryIdParamValidation,
   validateRequest,
   deleteCategoryHandler

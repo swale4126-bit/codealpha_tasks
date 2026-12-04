@@ -26,19 +26,30 @@ $$ LANGUAGE plpgsql;
 -- 1. USERS — Customer and Administrator accounts
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS users (
-    id              SERIAL PRIMARY KEY,
-    full_name       VARCHAR(120) NOT NULL,
-    email           VARCHAR(255) NOT NULL UNIQUE,
-    password_hash   VARCHAR(255) NOT NULL,
-    phone           VARCHAR(30),
-    role            VARCHAR(20)  NOT NULL DEFAULT 'customer',
-    is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
-    created_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-    updated_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    id                            SERIAL PRIMARY KEY,
+    full_name                     VARCHAR(120) NOT NULL,
+    email                         VARCHAR(255) NOT NULL UNIQUE,
+    password_hash                 VARCHAR(255) NOT NULL,
+    phone                         VARCHAR(30),
+    role                          VARCHAR(20)  NOT NULL DEFAULT 'customer',
+    permissions                   JSONB        NOT NULL DEFAULT '[]'::jsonb,
+    is_active                     BOOLEAN      NOT NULL DEFAULT TRUE,
+    email_verified                BOOLEAN      NOT NULL DEFAULT FALSE,
+    verification_token_hash       VARCHAR(128),
+    verification_token_expires_at TIMESTAMPTZ,
+    verified_at                   TIMESTAMPTZ,
+    reset_token_hash              VARCHAR(128),
+    reset_token_expires_at        TIMESTAMPTZ,
+    last_login_at                 TIMESTAMPTZ,
+    admin_notes                   TEXT,
+    created_at                    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at                    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
 
-    CONSTRAINT chk_users_role CHECK (role IN ('customer', 'admin')),
+    CONSTRAINT chk_users_role CHECK (role IN ('customer', 'staff', 'manager', 'admin')),
     CONSTRAINT chk_users_email_lowercase CHECK (email = LOWER(email))
 );
+
+CREATE INDEX IF NOT EXISTS idx_users_role ON users (role);
 
 -- ----------------------------------------------------------------------------
 -- 2. ADDRESSES — Reusable customer shipping addresses (1:N with users)
@@ -474,15 +485,21 @@ CREATE TABLE IF NOT EXISTS reviews (
     rating          SMALLINT     NOT NULL,
     title           VARCHAR(150),
     comment         TEXT         NOT NULL,
+    status          VARCHAR(20)  NOT NULL DEFAULT 'approved',
+    admin_reply     TEXT,
+    moderated_by    INTEGER      REFERENCES users(id) ON DELETE SET NULL,
+    moderated_at    TIMESTAMPTZ,
     created_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
 
     CONSTRAINT uq_reviews_user_product UNIQUE (user_id, product_id),
-    CONSTRAINT chk_reviews_rating_range CHECK (rating BETWEEN 1 AND 5)
+    CONSTRAINT chk_reviews_rating_range CHECK (rating BETWEEN 1 AND 5),
+    CONSTRAINT chk_reviews_status CHECK (status IN ('pending', 'approved', 'hidden', 'flagged'))
 );
 
 CREATE INDEX IF NOT EXISTS idx_reviews_product_id_created ON reviews (product_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_reviews_user_id ON reviews (user_id);
+CREATE INDEX IF NOT EXISTS idx_reviews_status ON reviews (status, created_at DESC);
 
 -- ----------------------------------------------------------------------------
 -- 12. STORE_SETTINGS — Configurable business identity, tax, shipping & rules
@@ -739,6 +756,38 @@ CREATE TABLE IF NOT EXISTS purchase_order_items (
 
 CREATE INDEX IF NOT EXISTS idx_po_items_po_id ON purchase_order_items (purchase_order_id);
 CREATE INDEX IF NOT EXISTS idx_po_items_product ON purchase_order_items (product_id, variant_id);
+
+-- ----------------------------------------------------------------------------
+-- 16. AUDIT_LOGS — Immutable operational & staff activity ledger
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS audit_logs (
+    id            SERIAL PRIMARY KEY,
+    actor_user_id INTEGER,
+    actor_email   VARCHAR(255),
+    actor_role    VARCHAR(30),
+    action        VARCHAR(80)  NOT NULL,
+    resource_type VARCHAR(50)  NOT NULL,
+    resource_id   INTEGER,
+    summary       TEXT         NOT NULL,
+    metadata      JSONB        NOT NULL DEFAULT '{}'::jsonb,
+    created_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs (created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_resource ON audit_logs (resource_type, resource_id);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_actor ON audit_logs (actor_user_id);
+
+CREATE OR REPLACE FUNCTION prevent_audit_log_mutation()
+RETURNS TRIGGER AS $$
+BEGIN
+    RAISE EXCEPTION 'Operational audit logs are append-only and cannot be modified or deleted.';
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_audit_logs_immutable ON audit_logs;
+CREATE TRIGGER trg_audit_logs_immutable
+    BEFORE UPDATE OR DELETE ON audit_logs
+    FOR EACH ROW EXECUTE FUNCTION prevent_audit_log_mutation();
 
 -- ----------------------------------------------------------------------------
 -- Attach updated_at Triggers

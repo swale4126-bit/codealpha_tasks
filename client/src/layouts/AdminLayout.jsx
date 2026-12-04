@@ -8,9 +8,11 @@ import {
   FolderTree,
   LogOut,
   Menu,
+  MessageSquare,
   RotateCcw,
   Settings,
   Shield,
+  ShieldCheck,
   ShoppingBag,
   Store,
   Tag,
@@ -30,13 +32,15 @@ const ROUTE_TITLES = {
   '/admin/purchasing': 'Suppliers & Purchasing',
   '/admin/returns': 'Returns & RMAs',
   '/admin/promotions': 'Promotions & Coupons',
+  '/admin/reviews': 'Reviews & Feedback',
   '/admin/categories': 'Departments',
   '/admin/customers': 'Customers',
+  '/admin/team': 'Team & Audit Log',
   '/admin/settings': 'Store Settings',
 };
 
 export default function AdminLayout() {
-  const { user, logout } = useAuth();
+  const { user, logout, hasPermission } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
   const location = useLocation();
@@ -49,17 +53,19 @@ export default function AdminLayout() {
   };
 
   const navItems = [
-    { name: 'Dashboard', to: '/admin', icon: BarChart3, end: true },
-    { name: 'Orders', to: '/admin/orders', icon: ShoppingBag },
-    { name: 'Products', to: '/admin/products', icon: Boxes },
-    { name: 'Inventory', to: '/admin/inventory', icon: ClipboardList },
-    { name: 'Purchasing', to: '/admin/purchasing', icon: Truck },
-    { name: 'Returns', to: '/admin/returns', icon: RotateCcw },
-    { name: 'Promotions', to: '/admin/promotions', icon: Tag },
-    { name: 'Categories', to: '/admin/categories', icon: FolderTree },
-    { name: 'Customers', to: '/admin/customers', icon: Users },
-    { name: 'Settings', to: '/admin/settings', icon: Settings },
-  ];
+    { name: 'Dashboard', to: '/admin', icon: BarChart3, end: true, permissions: ['reports.view'] },
+    { name: 'Orders', to: '/admin/orders', icon: ShoppingBag, permissions: ['orders.manage'] },
+    { name: 'Products', to: '/admin/products', icon: Boxes, permissions: ['catalog.manage', 'inventory.manage'] },
+    { name: 'Inventory', to: '/admin/inventory', icon: ClipboardList, permissions: ['inventory.manage'] },
+    { name: 'Purchasing', to: '/admin/purchasing', icon: Truck, permissions: ['inventory.manage'] },
+    { name: 'Returns', to: '/admin/returns', icon: RotateCcw, permissions: ['returns.manage', 'orders.manage'] },
+    { name: 'Promotions', to: '/admin/promotions', icon: Tag, permissions: ['promotions.manage'] },
+    { name: 'Reviews', to: '/admin/reviews', icon: MessageSquare, permissions: ['reviews.moderate'] },
+    { name: 'Categories', to: '/admin/categories', icon: FolderTree, permissions: ['catalog.manage'] },
+    { name: 'Customers', to: '/admin/customers', icon: Users, permissions: ['customers.manage'] },
+    { name: 'Team & Audit', to: '/admin/team', icon: ShieldCheck, permissions: ['staff.manage', 'reports.view'] },
+    { name: 'Settings', to: '/admin/settings', icon: Settings, permissions: ['settings.manage'] },
+  ].filter((item) => !item.permissions || hasPermission(...item.permissions));
 
   const currentSection = ROUTE_TITLES[location.pathname] || 'Control Hub';
   const breadcrumbItems =

@@ -83,7 +83,7 @@ export default function AdminDashboardPage() {
     return <ErrorState message={error} onRetry={loadDashboard} />;
   }
 
-  const { kpis, ordersByStatus, recentOrders, lowStockItems } = dashboard;
+  const { kpis, operational, ordersByStatus, recentOrders, lowStockItems } = dashboard;
 
   const statusIcons = {
     pending: Clock,
@@ -118,7 +118,7 @@ export default function AdminDashboardPage() {
         <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-              Gross Revenue
+              Net Settled Revenue
             </span>
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
               <DollarSign className="h-5 w-5" aria-hidden="true" />
@@ -129,7 +129,7 @@ export default function AdminDashboardPage() {
           </p>
           <p className="mt-1 flex items-center gap-1 text-[11px] font-medium text-emerald-700">
             <TrendingUp className="h-3 w-3" aria-hidden="true" />
-            Settled &amp; delivered orders
+            Settled payments net of refunds
           </p>
         </div>
 
@@ -196,6 +196,89 @@ export default function AdminDashboardPage() {
           </Link>
         </div>
       </div>
+
+      {/* Operational Action Queue */}
+      {operational && (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          <Link
+            to="/admin/orders"
+            className="rounded-xl border border-stone-200 bg-white p-3.5 transition-colors hover:border-brand-300"
+          >
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              Unfulfilled
+            </p>
+            <p className="mt-1 font-display text-xl font-bold tabular-nums text-slate-900">
+              {operational.unfulfilledOrdersCount}
+            </p>
+            <p className="text-[11px] text-slate-500">Awaiting dispatch</p>
+          </Link>
+
+          <Link
+            to="/admin/orders"
+            className="rounded-xl border border-stone-200 bg-white p-3.5 transition-colors hover:border-brand-300"
+          >
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              Pending COD
+            </p>
+            <p className="mt-1 font-display text-xl font-bold tabular-nums text-amber-700">
+              {formatMoney(operational.pendingCodAmount)}
+            </p>
+            <p className="text-[11px] text-slate-500">{operational.pendingCodCount} COD order(s)</p>
+          </Link>
+
+          <Link
+            to="/admin/returns"
+            className="rounded-xl border border-stone-200 bg-white p-3.5 transition-colors hover:border-brand-300"
+          >
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              Open RMAs
+            </p>
+            <p className="mt-1 font-display text-xl font-bold tabular-nums text-slate-900">
+              {operational.openReturnsCount}
+            </p>
+            <p className="text-[11px] text-slate-500">Returns to process</p>
+          </Link>
+
+          <Link
+            to="/admin/reviews"
+            className="rounded-xl border border-stone-200 bg-white p-3.5 transition-colors hover:border-brand-300"
+          >
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              Review Queue
+            </p>
+            <p className="mt-1 font-display text-xl font-bold tabular-nums text-slate-900">
+              {operational.moderatedReviewsCount}
+            </p>
+            <p className="text-[11px] text-slate-500">Hidden / flagged</p>
+          </Link>
+
+          <Link
+            to="/admin/promotions"
+            className="rounded-xl border border-stone-200 bg-white p-3.5 transition-colors hover:border-brand-300"
+          >
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              Promo Savings
+            </p>
+            <p className="mt-1 font-display text-xl font-bold tabular-nums text-emerald-700">
+              {formatMoney(operational.totalDiscountsAmount)}
+            </p>
+            <p className="text-[11px] text-slate-500">{operational.activeCouponsCount} active codes</p>
+          </Link>
+
+          <Link
+            to="/admin/team"
+            className="rounded-xl border border-stone-200 bg-white p-3.5 transition-colors hover:border-brand-300"
+          >
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              Total Refunds
+            </p>
+            <p className="mt-1 font-display text-xl font-bold tabular-nums text-slate-900">
+              {formatMoney(operational.totalRefundsAmount)}
+            </p>
+            <p className="text-[11px] text-slate-500">Team &amp; Audit &rarr;</p>
+          </Link>
+        </div>
+      )}
 
       {/* Order Status Breakdown */}
       <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs">

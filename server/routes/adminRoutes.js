@@ -1,26 +1,38 @@
 import { Router } from 'express';
-import { authenticate, authorize } from '../middleware/authMiddleware.js';
+import { authenticate, authorize, authorizePermission } from '../middleware/authMiddleware.js';
 import validateRequest from '../middleware/validateRequest.js';
 import {
   bulkUpdateProductsCategory,
   bulkUpdateProductsStatus,
+  createStaffMember,
   getAdminProductById,
   getAdminProducts,
+  getAdminReviews,
+  getAuditLogsHandler,
+  getCustomerDetail,
   getCustomers,
   getDashboard,
   getOrders,
   getSalesSummary,
+  getStaffDirectory,
+  moderateReviewHandler,
+  updateCustomerNotes,
   updateCustomerStatus,
   updateOrderStatus,
   updateProductStock,
+  updateStaffMember,
 } from '../controllers/adminController.js';
 import {
   bulkProductCategoryValidator,
   bulkProductStatusValidator,
+  createStaffValidator,
+  moderateReviewValidator,
   salesSummaryValidator,
+  updateCustomerNotesValidator,
   updateCustomerStatusValidator,
   updateInventoryValidator,
   updateOrderStatusValidator,
+  updateStaffValidator,
 } from '../validators/adminValidator.js';
 import { productIdParamValidation } from '../validators/productValidator.js';
 import {
@@ -96,70 +108,83 @@ import {
 
 const router = Router();
 
-// Protect all admin endpoints with authentication and admin role check
-router.use(authenticate, authorize('admin'));
+// Protect all backoffice endpoints with authentication and backoffice role check
+router.use(authenticate, authorize('admin', 'manager', 'staff'));
 
-router.get('/dashboard', getDashboard);
-router.get('/sales-summary', salesSummaryValidator, getSalesSummary);
-router.get('/settings', getAdminSettingsHandler);
-router.put('/settings', updateSettingsValidator, updateAdminSettingsHandler);
+router.get('/dashboard', authorizePermission('reports.view'), getDashboard);
+router.get('/sales-summary', authorizePermission('reports.view'), salesSummaryValidator, getSalesSummary);
+router.get('/audit-logs', authorizePermission('reports.view', 'staff.manage'), getAuditLogsHandler);
 
-router.get('/products', getAdminProducts);
-router.patch('/products/bulk-status', bulkProductStatusValidator, bulkUpdateProductsStatus);
-router.patch('/products/bulk-category', bulkProductCategoryValidator, bulkUpdateProductsCategory);
-router.get('/products/:id', productIdParamValidation, validateRequest, getAdminProductById);
-router.patch('/products/:id/inventory', updateInventoryValidator, updateProductStock);
+router.get('/settings', authorizePermission('settings.manage'), getAdminSettingsHandler);
+router.put('/settings', authorizePermission('settings.manage'), updateSettingsValidator, updateAdminSettingsHandler);
 
-router.post('/uploads/product-image', uploadProductImageHandler);
+router.get('/products', authorizePermission('catalog.manage', 'inventory.manage'), getAdminProducts);
+router.patch('/products/bulk-status', authorizePermission('catalog.manage'), bulkProductStatusValidator, bulkUpdateProductsStatus);
+router.patch('/products/bulk-category', authorizePermission('catalog.manage'), bulkProductCategoryValidator, bulkUpdateProductsCategory);
+router.get('/products/:id', authorizePermission('catalog.manage', 'inventory.manage'), productIdParamValidation, validateRequest, getAdminProductById);
+router.patch('/products/:id/inventory', authorizePermission('inventory.manage', 'catalog.manage'), updateInventoryValidator, updateProductStock);
+
+router.post('/uploads/product-image', authorizePermission('catalog.manage'), uploadProductImageHandler);
 
 // Phase 6: Multi-location inventory, ledger & reservations
-router.get('/inventory/locations', getLocationsHandler);
-router.post('/inventory/locations', createLocationValidator, createLocationHandler);
-router.patch('/inventory/locations/:id', updateLocationValidator, updateLocationHandler);
-router.get('/inventory/levels', inventoryQueryValidator, getInventoryLevelsHandler);
-router.get('/inventory/movements', inventoryQueryValidator, getInventoryMovementsHandler);
-router.get('/inventory/report', getInventoryReportHandler);
-router.post('/inventory/adjustments', adjustStockValidator, adjustInventoryHandler);
-router.post('/inventory/transfers', transferStockValidator, transferInventoryHandler);
-router.post('/inventory/reservations', createReservationValidator, createReservationHandler);
-router.post('/inventory/reservations/expire', expireReservationsHandler);
+router.get('/inventory/locations', authorizePermission('inventory.manage', 'orders.manage', 'returns.manage'), getLocationsHandler);
+router.post('/inventory/locations', authorizePermission('inventory.manage'), createLocationValidator, createLocationHandler);
+router.patch('/inventory/locations/:id', authorizePermission('inventory.manage'), updateLocationValidator, updateLocationHandler);
+router.get('/inventory/levels', authorizePermission('inventory.manage'), inventoryQueryValidator, getInventoryLevelsHandler);
+router.get('/inventory/movements', authorizePermission('inventory.manage'), inventoryQueryValidator, getInventoryMovementsHandler);
+router.get('/inventory/report', authorizePermission('inventory.manage', 'reports.view'), getInventoryReportHandler);
+router.post('/inventory/adjustments', authorizePermission('inventory.manage'), adjustStockValidator, adjustInventoryHandler);
+router.post('/inventory/transfers', authorizePermission('inventory.manage'), transferStockValidator, transferInventoryHandler);
+router.post('/inventory/reservations', authorizePermission('inventory.manage'), createReservationValidator, createReservationHandler);
+router.post('/inventory/reservations/expire', authorizePermission('inventory.manage'), expireReservationsHandler);
 router.post(
   '/inventory/reservations/:id/release',
+  authorizePermission('inventory.manage'),
   reservationIdParamValidator,
   releaseReservationHandler
 );
 
 // Phase 6: Suppliers & Purchase Orders
-router.get('/suppliers', getSuppliersHandler);
-router.post('/suppliers', createSupplierValidator, createSupplierHandler);
-router.patch('/suppliers/:id', updateSupplierValidator, updateSupplierHandler);
-router.get('/purchase-orders', inventoryQueryValidator, getPurchaseOrdersHandler);
-router.post('/purchase-orders', createPurchaseOrderValidator, createPurchaseOrderHandler);
-router.get('/purchase-orders/:id', poIdParamValidator, getPurchaseOrderByIdHandler);
+router.get('/suppliers', authorizePermission('inventory.manage'), getSuppliersHandler);
+router.post('/suppliers', authorizePermission('inventory.manage'), createSupplierValidator, createSupplierHandler);
+router.patch('/suppliers/:id', authorizePermission('inventory.manage'), updateSupplierValidator, updateSupplierHandler);
+router.get('/purchase-orders', authorizePermission('inventory.manage'), inventoryQueryValidator, getPurchaseOrdersHandler);
+router.post('/purchase-orders', authorizePermission('inventory.manage'), createPurchaseOrderValidator, createPurchaseOrderHandler);
+router.get('/purchase-orders/:id', authorizePermission('inventory.manage'), poIdParamValidator, getPurchaseOrderByIdHandler);
 router.patch(
   '/purchase-orders/:id/status',
+  authorizePermission('inventory.manage'),
   updatePurchaseOrderStatusValidator,
   updatePurchaseOrderStatusHandler
 );
-router.post('/purchase-orders/:id/receive', receivePurchaseOrderValidator, receivePurchaseOrderHandler);
+router.post('/purchase-orders/:id/receive', authorizePermission('inventory.manage'), receivePurchaseOrderValidator, receivePurchaseOrderHandler);
 
-router.get('/orders', getOrders);
-router.patch('/orders/:id/status', updateOrderStatusValidator, updateOrderStatus);
+// Phase 7: Orders, COD collection, refunds, shipments, returns & coupons
+router.get('/orders', authorizePermission('orders.manage'), getOrders);
+router.patch('/orders/:id/status', authorizePermission('orders.manage'), updateOrderStatusValidator, updateOrderStatus);
+router.post('/orders/:id/payment-collect', authorizePermission('orders.manage'), collectCodPaymentValidator, collectOrderPaymentHandler);
+router.post('/orders/:id/payment-refund', authorizePermission('orders.manage'), refundPaymentValidator, refundOrderPaymentHandler);
+router.post('/orders/:id/shipments', authorizePermission('orders.manage'), createShipmentValidator, createShipmentHandler);
+router.patch('/shipments/:id', authorizePermission('orders.manage'), updateShipmentValidator, updateShipmentHandler);
 
-// Phase 7: Payments (COD collection & refunds), Shipments, Returns & Coupons
-router.post('/orders/:id/payment-collect', collectCodPaymentValidator, collectOrderPaymentHandler);
-router.post('/orders/:id/payment-refund', refundPaymentValidator, refundOrderPaymentHandler);
-router.post('/orders/:id/shipments', createShipmentValidator, createShipmentHandler);
-router.patch('/shipments/:id', updateShipmentValidator, updateShipmentHandler);
+router.get('/returns', authorizePermission('returns.manage', 'orders.manage'), getAdminReturnsHandler);
+router.patch('/returns/:id', authorizePermission('returns.manage'), processReturnValidator, processAdminReturnHandler);
 
-router.get('/returns', getAdminReturnsHandler);
-router.patch('/returns/:id', processReturnValidator, processAdminReturnHandler);
+router.get('/coupons', authorizePermission('promotions.manage'), getCouponsHandler);
+router.post('/coupons', authorizePermission('promotions.manage'), createCouponValidator, createCouponHandler);
+router.patch('/coupons/:id', authorizePermission('promotions.manage'), updateCouponValidator, updateCouponHandler);
 
-router.get('/coupons', getCouponsHandler);
-router.post('/coupons', createCouponValidator, createCouponHandler);
-router.patch('/coupons/:id', updateCouponValidator, updateCouponHandler);
+// Phase 8: Customer management, review moderation & staff permissions
+router.get('/customers', authorizePermission('customers.manage'), getCustomers);
+router.get('/customers/:id', authorizePermission('customers.manage'), getCustomerDetail);
+router.patch('/customers/:id/status', authorizePermission('customers.manage'), updateCustomerStatusValidator, updateCustomerStatus);
+router.patch('/customers/:id/notes', authorizePermission('customers.manage'), updateCustomerNotesValidator, updateCustomerNotes);
 
-router.get('/customers', getCustomers);
-router.patch('/customers/:id/status', updateCustomerStatusValidator, updateCustomerStatus);
+router.get('/reviews', authorizePermission('reviews.moderate'), getAdminReviews);
+router.patch('/reviews/:id', authorizePermission('reviews.moderate'), moderateReviewValidator, moderateReviewHandler);
+
+router.get('/staff', authorizePermission('staff.manage'), getStaffDirectory);
+router.post('/staff', authorizePermission('staff.manage'), createStaffValidator, createStaffMember);
+router.patch('/staff/:id', authorizePermission('staff.manage'), updateStaffValidator, updateStaffMember);
 
 export default router;

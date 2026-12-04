@@ -15,6 +15,8 @@ import OrderDetailPage from './pages/storefront/OrderDetailPage.jsx';
 import NotFoundPage from './pages/storefront/NotFoundPage.jsx';
 import LoginPage from './pages/auth/LoginPage.jsx';
 import RegisterPage from './pages/auth/RegisterPage.jsx';
+import ForgotPasswordPage from './pages/auth/ForgotPasswordPage.jsx';
+import ResetPasswordPage from './pages/auth/ResetPasswordPage.jsx';
 import AdminDashboardPage from './pages/admin/AdminDashboardPage.jsx';
 import AdminOrdersPage from './pages/admin/AdminOrdersPage.jsx';
 import AdminProductsPage from './pages/admin/AdminProductsPage.jsx';
@@ -22,8 +24,10 @@ import AdminInventoryPage from './pages/admin/AdminInventoryPage.jsx';
 import AdminPurchasingPage from './pages/admin/AdminPurchasingPage.jsx';
 import AdminReturnsPage from './pages/admin/AdminReturnsPage.jsx';
 import AdminPromotionsPage from './pages/admin/AdminPromotionsPage.jsx';
+import AdminReviewsPage from './pages/admin/AdminReviewsPage.jsx';
 import AdminCategoriesPage from './pages/admin/AdminCategoriesPage.jsx';
 import AdminCustomersPage from './pages/admin/AdminCustomersPage.jsx';
+import AdminTeamAuditPage from './pages/admin/AdminTeamAuditPage.jsx';
 import AdminSettingsPage from './pages/admin/AdminSettingsPage.jsx';
 
 export default function App() {
@@ -82,9 +86,11 @@ export default function App() {
       <Route element={<AuthLayout />}>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
+        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+        <Route path="/reset-password" element={<ResetPasswordPage />} />
       </Route>
 
-      {/* Admin routes (Role-Based Protected) */}
+      {/* Admin & Staff backoffice routes */}
       <Route
         path="/admin"
         element={
@@ -100,8 +106,10 @@ export default function App() {
         <Route path="purchasing" element={<AdminPurchasingPage />} />
         <Route path="returns" element={<AdminReturnsPage />} />
         <Route path="promotions" element={<AdminPromotionsPage />} />
+        <Route path="reviews" element={<AdminReviewsPage />} />
         <Route path="categories" element={<AdminCategoriesPage />} />
         <Route path="customers" element={<AdminCustomersPage />} />
+        <Route path="team" element={<AdminTeamAuditPage />} />
         <Route path="settings" element={<AdminSettingsPage />} />
       </Route>
     </Routes>

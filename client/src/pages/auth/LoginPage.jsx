@@ -28,7 +28,9 @@ export default function LoginPage() {
     try {
       const user = await login({ email, password });
       toast.success(`Welcome back, ${user.fullName}!`);
-      navigate(user.role === 'admin' && from === '/' ? '/admin' : from, { replace: true });
+      const isBackoffice =
+        user.role === 'admin' || user.role === 'manager' || user.role === 'staff';
+      navigate(isBackoffice && from === '/' ? '/admin' : from, { replace: true });
     } catch (err) {
       const msg = extractApiError(err, 'Invalid email or password.');
       setFormError(msg);
@@ -92,6 +94,12 @@ export default function LoginPage() {
             </button>
           }
         />
+
+        <div className="flex justify-end">
+          <Link to="/forgot-password" className="text-xs font-semibold text-brand-600 hover:underline">
+            Forgot your password?
+          </Link>
+        </div>
 
         <Button type="submit" size="lg" loading={submitting} className="w-full">
           Sign In

@@ -11,6 +11,7 @@ BEGIN;
 
 -- Clear existing seed data in FK-safe order so seed.sql is safely re-runnable
 TRUNCATE TABLE
+    audit_logs,
     return_items,
     returns,
     shipment_items,
@@ -41,27 +42,33 @@ RESTART IDENTITY CASCADE;
 -- ----------------------------------------------------------------------------
 -- 1. USERS
 -- ----------------------------------------------------------------------------
-INSERT INTO users (full_name, email, password_hash, phone, role) VALUES
+INSERT INTO users (full_name, email, password_hash, phone, role, email_verified, verified_at) VALUES
 (
     'KoraMarket Admin',
     'admin@koramarket.com',
     '$2b$12$2VCt7vnc2j6A8bNXKyxyVeYIVeldI4fVNUgaXaklABARwdOtCF6T.',
     '+1-555-0100',
-    'admin'
+    'admin',
+    TRUE,
+    NOW()
 ),
 (
     'Amina Hassan',
     'amina@koramarket.com',
     '$2b$12$Zkvt9fOu6uxasjNqnolaOuOqSbyVjCBjJw35pj6R.jbvfVmzm933e',
     '+1-555-0142',
-    'customer'
+    'customer',
+    TRUE,
+    NOW()
 ),
 (
     'Daniel Osei',
     'daniel@koramarket.com',
     '$2b$12$Zkvt9fOu6uxasjNqnolaOuOqSbyVjCBjJw35pj6R.jbvfVmzm933e',
     '+1-555-0198',
-    'customer'
+    'customer',
+    TRUE,
+    NOW()
 );
 
 -- ----------------------------------------------------------------------------

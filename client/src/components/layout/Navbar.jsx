@@ -17,7 +17,7 @@ import useSettings from '../../hooks/useSettings.js';
 import useToast from '../../hooks/useToast.js';
 
 export default function Navbar({ cartCount, onOpenCart }) {
-  const { user, isAuthenticated, isAdmin, logout } = useAuth();
+  const { user, isAuthenticated, isBackoffice, logout } = useAuth();
   const { cart, openDrawer } = useCart();
   const { settings } = useSettings();
   const toast = useToast();
@@ -103,7 +103,7 @@ export default function Navbar({ cartCount, onOpenCart }) {
           <Link to="/products?featured=true" className={navLinkClass(isFeaturedView)}>
             Featured
           </Link>
-          {isAdmin && (
+          {isBackoffice && (
             <Link to="/admin" className={navLinkClass(isAdminActive)}>
               Admin
             </Link>
@@ -326,7 +326,7 @@ export default function Navbar({ cartCount, onOpenCart }) {
                     <Package className="h-4 w-4 text-brand-600" aria-hidden="true" />
                     My Orders
                   </Link>
-                  {isAdmin && (
+                  {isBackoffice && (
                     <Link
                       to="/admin"
                       onClick={() => setMobileMenuOpen(false)}

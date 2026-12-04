@@ -2,6 +2,7 @@ import AppError from '../utils/AppError.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import { verifyAccessToken } from '../utils/jwt.js';
 import { findUserById } from '../models/userModel.js';
+import { userHasAnyPermission } from '../utils/permissions.js';
 
 /**
  * Verifies the Bearer JWT and attaches the live user record to req.user.
@@ -42,6 +43,23 @@ export function authorize(...allowedRoles) {
     }
 
     if (!allowedRoles.includes(req.user.role)) {
+      return next(new AppError(403, 'You do not have permission to perform this action.'));
+    }
+
+    return next();
+  };
+}
+
+/**
+ * Restricts route access to users with admin role OR matching granular staff permission.
+ */
+export function authorizePermission(...requiredPermissions) {
+  return (req, _res, next) => {
+    if (!req.user) {
+      return next(new AppError(401, 'Authentication required.'));
+    }
+
+    if (!userHasAnyPermission(req.user, requiredPermissions)) {
       return next(new AppError(403, 'You do not have permission to perform this action.'));
     }
 

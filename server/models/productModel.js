@@ -225,6 +225,7 @@ export async function findProducts({
              ROUND(AVG(rating)::numeric, 2) AS average_rating,
              COUNT(*)::int AS review_count
       FROM reviews
+      WHERE status = 'approved'
       GROUP BY product_id
     ) rv ON rv.product_id = p.id
   `;
@@ -306,6 +307,7 @@ export async function findProductByIdOrSlug(
               ROUND(AVG(rating)::numeric, 2) AS average_rating,
               COUNT(*)::int AS review_count
        FROM reviews
+       WHERE status = 'approved'
        GROUP BY product_id
      ) rv ON rv.product_id = p.id
      WHERE ${lookupCondition} ${activeCondition}`,
@@ -382,6 +384,7 @@ export async function findRelatedProducts(categoryId, excludeProductId, limit = 
               ROUND(AVG(rating)::numeric, 2) AS average_rating,
               COUNT(*)::int AS review_count
        FROM reviews
+       WHERE status = 'approved'
        GROUP BY product_id
      ) rv ON rv.product_id = p.id
      WHERE p.category_id = $1

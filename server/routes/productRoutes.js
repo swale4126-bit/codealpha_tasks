@@ -8,7 +8,7 @@ import {
   updateProductHandler,
 } from '../controllers/productController.js';
 import { createReviewHandler, getProductReviews } from '../controllers/reviewController.js';
-import { authenticate, authorize } from '../middleware/authMiddleware.js';
+import { authenticate, authorizePermission } from '../middleware/authMiddleware.js';
 import validateRequest from '../middleware/validateRequest.js';
 import {
   createProductValidation,
@@ -37,11 +37,11 @@ router.post(
 
 router.get('/:idOrSlug', getProductByIdOrSlug);
 
-// Admin-only product management endpoints
+// Backoffice catalog management endpoints
 router.post(
   '/',
   authenticate,
-  authorize('admin'),
+  authorizePermission('catalog.manage'),
   createProductValidation,
   validateRequest,
   createProductHandler
@@ -49,7 +49,7 @@ router.post(
 router.put(
   '/:id',
   authenticate,
-  authorize('admin'),
+  authorizePermission('catalog.manage'),
   productIdParamValidation,
   updateProductValidation,
   validateRequest,
@@ -58,7 +58,7 @@ router.put(
 router.delete(
   '/:id',
   authenticate,
-  authorize('admin'),
+  authorizePermission('catalog.manage'),
   productIdParamValidation,
   validateRequest,
   deleteProductHandler

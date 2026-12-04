@@ -16,7 +16,7 @@ import StarRating from '../common/StarRating.jsx';
 import { EmptyState, LoadingSpinner } from '../common/StateBlocks.jsx';
 
 export default function ReviewSection({ productId, onReviewChanged }) {
-  const { user, isAuthenticated, isAdmin } = useAuth();
+  const { user, isAuthenticated, isAdmin, hasPermission } = useAuth();
   const toast = useToast();
 
   const [reviews, setReviews] = useState([]);
@@ -207,7 +207,9 @@ export default function ReviewSection({ productId, onReviewChanged }) {
           ) : (
             <div className="space-y-4">
               {reviews.map((review) => {
-                const canDelete = isAuthenticated && (user.id === review.userId || isAdmin);
+                const canDelete =
+                  isAuthenticated &&
+                  (user.id === review.userId || isAdmin || hasPermission('reviews.moderate'));
                 return (
                   <article
                     key={review.id}
@@ -243,6 +245,12 @@ export default function ReviewSection({ productId, onReviewChanged }) {
                       <h4 className="mt-2.5 text-sm font-bold text-slate-900">{review.title}</h4>
                     )}
                     <p className="mt-1 text-sm leading-relaxed text-slate-600">{review.comment}</p>
+                    {review.adminReply && (
+                      <div className="mt-3 rounded-xl border border-brand-200 bg-brand-50/50 px-3.5 py-2.5 text-xs">
+                        <p className="font-bold text-brand-800">Store Response</p>
+                        <p className="mt-0.5 text-slate-700">{review.adminReply}</p>
+                      </div>
+                    )}
                   </article>
                 );
               })}

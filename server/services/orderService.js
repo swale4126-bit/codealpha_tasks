@@ -1,4 +1,5 @@
 import AppError from '../utils/AppError.js';
+import { userHasAnyPermission } from '../utils/permissions.js';
 import { findAddressByIdForUser } from '../models/addressModel.js';
 import {
   cancelOrderForUser,
@@ -49,8 +50,8 @@ export async function getCustomerOrders(userId, queryParams) {
 }
 
 export async function getOrderDetails(orderId, user) {
-  const isAdmin = user.role === 'admin';
-  const order = await findOrderById(orderId, isAdmin ? null : user.id);
+  const canInspectAny = userHasAnyPermission(user, ['orders.manage', 'returns.manage']);
+  const order = await findOrderById(orderId, canInspectAny ? null : user.id);
   if (!order) {
     throw new AppError(404, 'Order not found.');
   }

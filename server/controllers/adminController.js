@@ -2,15 +2,24 @@ import {
   bulkChangeProductCategory,
   bulkChangeProductStatus,
   changeOrderStatus,
+  createStaffAccountService,
   getAdminCustomersList,
   getAdminOrdersList,
   getAdminProductDetail,
   getAdminProductsList,
+  getAdminReviewsList,
+  getAuditLogsList,
+  getCustomerDetailData,
   getDashboardData,
   getSalesSummaryData,
+  getStaffDirectoryData,
+  moderateAdminReview,
+  saveCustomerNotes,
   toggleCustomerActive,
   updateInventory,
+  updateStaffAccountService,
 } from '../services/adminService.js';
+import { recordAuditLog } from '../models/auditModel.js';
 
 export async function getAdminProducts(req, res, next) {
   try {
@@ -123,6 +132,13 @@ export async function updateOrderStatus(req, res, next) {
     const orderId = req.params.id;
     const { status } = req.body;
     const updated = await changeOrderStatus(orderId, status, req.user.id);
+    await recordAuditLog(null, {
+      actorUser: req.user,
+      action: 'order.status_updated',
+      resourceType: 'order',
+      resourceId: orderId,
+      summary: `Updated order ${updated.order_number || '#' + orderId} status to "${status}"`,
+    });
     res.json({
       success: true,
       message: `Order status updated to '${status}'.`,
@@ -151,11 +167,43 @@ export async function getCustomers(req, res, next) {
   }
 }
 
+export async function getCustomerDetail(req, res, next) {
+  try {
+    const customer = await getCustomerDetailData(req.params.id);
+    res.json({
+      success: true,
+      data: { customer },
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function updateCustomerNotes(req, res, next) {
+  try {
+    const updated = await saveCustomerNotes(req.params.id, req.body.adminNotes, req.user);
+    res.json({
+      success: true,
+      message: 'Customer internal notes saved.',
+      data: { customer: updated },
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
 export async function updateCustomerStatus(req, res, next) {
   try {
     const customerId = req.params.id;
     const { isActive } = req.body;
     const updated = await toggleCustomerActive(customerId, isActive, req.user.id);
+    await recordAuditLog(null, {
+      actorUser: req.user,
+      action: 'customer.status_changed',
+      resourceType: 'user',
+      resourceId: customerId,
+      summary: `${isActive ? 'Activated' : 'Suspended'} customer ${updated.email}`,
+    });
     res.json({
       success: true,
       message: `Customer account ${isActive ? 'activated' : 'deactivated'} successfully.`,
@@ -171,10 +219,106 @@ export async function updateProductStock(req, res, next) {
     const productId = req.params.id;
     const { stockQuantity, lowStockThreshold } = req.body;
     const updated = await updateInventory(productId, stockQuantity, lowStockThreshold, req.user.id);
+    await recordAuditLog(null, {
+      actorUser: req.user,
+      action: 'inventory.quick_updated',
+      resourceType: 'product',
+      resourceId: productId,
+      summary: `Adjusted inventory for ${updated.name || '#' + productId} -> ${stockQuantity}`,
+    });
     res.json({
       success: true,
       message: 'Product inventory updated successfully.',
       data: updated,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function getStaffDirectory(_req, res, next) {
+  try {
+    const data = await getStaffDirectoryData();
+    res.json({
+      success: true,
+      data,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function createStaffMember(req, res, next) {
+  try {
+    const staff = await createStaffAccountService(req.body, req.user);
+    res.status(201).json({
+      success: true,
+      message: `Team member "${staff.fullName}" created.`,
+      data: { staff },
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function updateStaffMember(req, res, next) {
+  try {
+    const staff = await updateStaffAccountService(req.params.id, req.body, req.user);
+    res.json({
+      success: true,
+      message: `Team member "${staff.fullName}" updated.`,
+      data: { staff },
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function getAdminReviews(req, res, next) {
+  try {
+    const result = await getAdminReviewsList({
+      status: req.query.status,
+      rating: req.query.rating,
+      search: req.query.search,
+      page: req.query.page,
+      limit: req.query.limit,
+    });
+    res.json({
+      success: true,
+      data: { reviews: result.reviews },
+      meta: result.meta,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function moderateReviewHandler(req, res, next) {
+  try {
+    const review = await moderateAdminReview(req.params.id, req.body, req.user);
+    res.json({
+      success: true,
+      message: `Review #${review.id} updated (${review.status}).`,
+      data: { review },
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function getAuditLogsHandler(req, res, next) {
+  try {
+    const result = await getAuditLogsList({
+      resourceType: req.query.resourceType,
+      action: req.query.action,
+      search: req.query.search,
+      page: req.query.page,
+      limit: req.query.limit,
+    });
+    res.json({
+      success: true,
+      data: { logs: result.logs },
+      meta: result.meta,
     });
   } catch (error) {
     next(error);
