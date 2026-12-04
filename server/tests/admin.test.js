@@ -191,10 +191,10 @@ describe('Phase 8 — Admin Operations & Analytics API', () => {
     assert.equal(res.body.data.stock_quantity, 88);
     assert.equal(res.body.data.low_stock_threshold, 12);
 
-    // Restore original seeded inventory values
-    await pool.query(
-      `UPDATE products SET stock_quantity = $1, low_stock_threshold = $2 WHERE id = $3;`,
-      [orig.stock_quantity, orig.low_stock_threshold, testProductId]
-    );
+    // Restore original seeded inventory values cleanly across catalog & warehouse levels
+    await request(app)
+      .patch(`/api/admin/products/${testProductId}/inventory`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ stockQuantity: orig.stock_quantity, lowStockThreshold: orig.low_stock_threshold });
   });
 });

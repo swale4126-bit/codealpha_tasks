@@ -23,6 +23,21 @@ export function formatDate(dateString, locale = 'en-US') {
   }
 }
 
+export function formatDateTime(dateString, locale = 'en-US') {
+  if (!dateString) return '';
+  try {
+    return new Intl.DateTimeFormat(locale || 'en-US', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date(dateString));
+  } catch {
+    return new Date(dateString).toLocaleString();
+  }
+}
+
 export function getDiscountPercent(price, compareAtPrice) {
   const p = Number(price);
   const c = Number(compareAtPrice);

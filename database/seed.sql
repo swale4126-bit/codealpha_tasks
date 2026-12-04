@@ -11,6 +11,13 @@ BEGIN;
 
 -- Clear existing seed data in FK-safe order so seed.sql is safely re-runnable
 TRUNCATE TABLE
+    purchase_order_items,
+    purchase_orders,
+    suppliers,
+    inventory_movements,
+    stock_reservations,
+    inventory_levels,
+    inventory_locations,
     reviews,
     payments,
     order_items,
@@ -338,5 +345,86 @@ SET has_variants = TRUE,
     cost_price = 74.00,
     variant_options = '[{"name":"Color","values":["Obsidian Black","Moss Olive"]},{"name":"Capacity","values":["22L"]}]'::jsonb
 WHERE id = 9;
+
+-- ----------------------------------------------------------------------------
+-- 13. INVENTORY LOCATIONS, LEVELS, MOVEMENTS & SUPPLIERS
+-- ----------------------------------------------------------------------------
+INSERT INTO inventory_locations (code, name, type, address, is_default, is_active) VALUES
+(
+    'WH-MAIN',
+    'Main Fulfillment Warehouse',
+    'warehouse',
+    '{"street":"300 Congress Ave","city":"Austin","state":"TX","postalCode":"78701","country":"United States"}'::jsonb,
+    TRUE,
+    TRUE
+),
+(
+    'STORE-ATX',
+    'Austin Flagship Showroom',
+    'store',
+    '{"street":"804 South Congress Ave","city":"Austin","state":"TX","postalCode":"78704","country":"United States"}'::jsonb,
+    FALSE,
+    TRUE
+);
+
+INSERT INTO inventory_levels (
+    location_id, product_id, variant_id, on_hand_quantity, reserved_quantity,
+    unavailable_quantity, reorder_point
+)
+SELECT 1, p.id, NULL, p.stock_quantity, 0, 0, p.low_stock_threshold
+FROM products p
+WHERE p.has_variants = FALSE;
+
+INSERT INTO inventory_levels (
+    location_id, product_id, variant_id, on_hand_quantity, reserved_quantity,
+    unavailable_quantity, reorder_point
+)
+SELECT 1, pv.product_id, pv.id, pv.stock_quantity, 0, 0, pv.low_stock_threshold
+FROM product_variants pv;
+
+INSERT INTO inventory_movements (
+    location_id, product_id, variant_id, product_name_snapshot, sku_snapshot,
+    movement_type, quantity_delta, previous_on_hand, resulting_on_hand,
+    reserved_delta, unavailable_delta, previous_available, resulting_available,
+    reason, reference_type
+)
+SELECT il.location_id,
+       il.product_id,
+       il.variant_id,
+       CASE WHEN pv.id IS NOT NULL THEN p.name || ' (' || pv.title || ')' ELSE p.name END,
+       COALESCE(pv.sku, p.sku),
+       'initial_seed',
+       il.on_hand_quantity,
+       0,
+       il.on_hand_quantity,
+       0,
+       0,
+       0,
+       il.on_hand_quantity,
+       'Initial seed warehouse inventory',
+       'manual'
+FROM inventory_levels il
+JOIN products p ON p.id = il.product_id
+LEFT JOIN product_variants pv ON pv.id = il.variant_id
+WHERE il.on_hand_quantity > 0;
+
+INSERT INTO suppliers (code, name, contact_name, email, phone, payment_terms, lead_time_days, notes) VALUES
+('SUP-AUDIO', 'AcoustiCraft Distributors', 'Elena Vance', 'orders@acousticraft.example.com', '+1-555-0210', 'Net 30', 5, 'Audio & workspace hardware wholesaler.'),
+('SUP-STUDIO', 'Nordic Living & Goods Wholesale', 'Marcus Thorne', 'supply@nordicgoods.example.com', '+1-555-0244', 'Net 15', 7, 'Ceramics, lighting, and hydration gear.');
+
+INSERT INTO purchase_orders (
+    po_number, supplier_id, location_id, status, supplier_reference,
+    expected_delivery_date, subtotal_cost, notes, ordered_at
+) VALUES (
+    'PO-2026-0001', 1, 1, 'ordered', 'AC-INV-9812',
+    CURRENT_DATE + 4, 1520.00, 'Scheduled restock shipment for bestsellers.', NOW() - INTERVAL '2 days'
+);
+
+INSERT INTO purchase_order_items (
+    purchase_order_id, product_id, variant_id, sku_snapshot, product_name_snapshot,
+    quantity_ordered, quantity_received, unit_cost, line_cost
+) VALUES
+(1, 6, NULL, 'KM-HOM-002', 'Terra Handcrafted Ceramic Vase Set', 20, 0, 32.00, 640.00),
+(1, 1, NULL, 'KM-AUD-001', 'KoraSound ANC Wireless Headphones', 8, 0, 110.00, 880.00);
 
 COMMIT;

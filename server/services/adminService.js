@@ -60,8 +60,8 @@ export async function getAdminOrdersList(filters) {
   return await findAdminOrders(filters);
 }
 
-export async function changeOrderStatus(orderId, nextStatus) {
-  const updated = await updateOrderStatusModel(orderId, nextStatus);
+export async function changeOrderStatus(orderId, nextStatus, actorUserId = null) {
+  const updated = await updateOrderStatusModel(orderId, nextStatus, actorUserId);
   if (!updated) {
     const error = new Error('Order not found.');
     error.statusCode = 404;
@@ -90,8 +90,18 @@ export async function toggleCustomerActive(customerId, isActive, currentAdminId)
   return updated;
 }
 
-export async function updateInventory(productId, stockQuantity, lowStockThreshold) {
-  const updated = await setProductInventory(productId, stockQuantity, lowStockThreshold);
+export async function updateInventory(
+  productId,
+  stockQuantity,
+  lowStockThreshold,
+  actorUserId = null
+) {
+  const updated = await setProductInventory(
+    productId,
+    stockQuantity,
+    lowStockThreshold,
+    actorUserId
+  );
   if (!updated) {
     const error = new Error('Product not found.');
     error.statusCode = 404;

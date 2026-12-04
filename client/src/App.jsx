@@ -18,6 +18,8 @@ import RegisterPage from './pages/auth/RegisterPage.jsx';
 import AdminDashboardPage from './pages/admin/AdminDashboardPage.jsx';
 import AdminOrdersPage from './pages/admin/AdminOrdersPage.jsx';
 import AdminProductsPage from './pages/admin/AdminProductsPage.jsx';
+import AdminInventoryPage from './pages/admin/AdminInventoryPage.jsx';
+import AdminPurchasingPage from './pages/admin/AdminPurchasingPage.jsx';
 import AdminCategoriesPage from './pages/admin/AdminCategoriesPage.jsx';
 import AdminCustomersPage from './pages/admin/AdminCustomersPage.jsx';
 import AdminSettingsPage from './pages/admin/AdminSettingsPage.jsx';
@@ -92,6 +94,8 @@ export default function App() {
         <Route index element={<AdminDashboardPage />} />
         <Route path="orders" element={<AdminOrdersPage />} />
         <Route path="products" element={<AdminProductsPage />} />
+        <Route path="inventory" element={<AdminInventoryPage />} />
+        <Route path="purchasing" element={<AdminPurchasingPage />} />
         <Route path="categories" element={<AdminCategoriesPage />} />
         <Route path="customers" element={<AdminCustomersPage />} />
         <Route path="settings" element={<AdminSettingsPage />} />

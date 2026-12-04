@@ -122,7 +122,7 @@ export async function updateOrderStatus(req, res, next) {
   try {
     const orderId = req.params.id;
     const { status } = req.body;
-    const updated = await changeOrderStatus(orderId, status);
+    const updated = await changeOrderStatus(orderId, status, req.user.id);
     res.json({
       success: true,
       message: `Order status updated to '${status}'.`,
@@ -170,7 +170,7 @@ export async function updateProductStock(req, res, next) {
   try {
     const productId = req.params.id;
     const { stockQuantity, lowStockThreshold } = req.body;
-    const updated = await updateInventory(productId, stockQuantity, lowStockThreshold);
+    const updated = await updateInventory(productId, stockQuantity, lowStockThreshold, req.user.id);
     res.json({
       success: true,
       message: 'Product inventory updated successfully.',

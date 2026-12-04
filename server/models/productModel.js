@@ -1,5 +1,12 @@
 import { query, withTransaction } from '../config/db.js';
 import AppError from '../utils/AppError.js';
+import {
+  appendInventoryMovement,
+  computeAvailableQty,
+  ensureInventoryLevelRow,
+  getDefaultLocationId,
+  syncCatalogAvailableStock,
+} from './inventoryModel.js';
 
 const SORT_MAP = {
   newest: 'p.created_at DESC, p.id DESC',
@@ -413,6 +420,105 @@ async function replaceProductImages(client, productId, images, fallbackAlt) {
   }
 }
 
+async function syncDefaultWarehouseLevel(
+  client,
+  {
+    productId,
+    variantId = null,
+    nameSnapshot,
+    skuSnapshot,
+    targetAvailable,
+    reorderPoint = 5,
+    reason = 'Catalog stock initialization',
+  }
+) {
+  const defaultLocId = await getDefaultLocationId(client);
+  const normalizedVariant = variantId || null;
+
+  const existingSumRes = await client.query(
+    `SELECT COALESCE(
+              SUM(GREATEST(il.on_hand_quantity - il.reserved_quantity - il.unavailable_quantity, 0)),
+              0
+            )::int AS other_available
+     FROM inventory_levels il
+     JOIN inventory_locations loc ON loc.id = il.location_id
+     WHERE loc.is_active = TRUE
+       AND il.location_id <> $1
+       AND il.product_id = $2
+       AND il.variant_id IS NOT DISTINCT FROM $3`,
+    [defaultLocId, productId, normalizedVariant]
+  );
+  const otherAvailable = Number(existingSumRes.rows[0]?.other_available || 0);
+  const targetDefaultAvail = Math.max(Number(targetAvailable || 0) - otherAvailable, 0);
+
+  const existingLvlRes = await client.query(
+    `SELECT * FROM inventory_levels
+     WHERE location_id = $1 AND product_id = $2 AND variant_id IS NOT DISTINCT FROM $3
+     FOR UPDATE`,
+    [defaultLocId, productId, normalizedVariant]
+  );
+  const existingLvl = existingLvlRes.rows[0];
+
+  if (!existingLvl) {
+    const created = await ensureInventoryLevelRow(client, {
+      locationId: defaultLocId,
+      productId,
+      variantId: normalizedVariant,
+      initialOnHand: targetDefaultAvail,
+      reorderPoint,
+    });
+    if (created.on_hand_quantity > 0) {
+      await appendInventoryMovement(client, {
+        locationId: defaultLocId,
+        productId,
+        variantId: normalizedVariant,
+        productNameSnapshot: nameSnapshot,
+        skuSnapshot,
+        movementType: 'initial_seed',
+        quantityDelta: created.on_hand_quantity,
+        previousOnHand: 0,
+        resultingOnHand: created.on_hand_quantity,
+        previousAvailable: 0,
+        resultingAvailable: created.on_hand_quantity,
+        reason,
+        referenceType: 'manual',
+      });
+    }
+    await syncCatalogAvailableStock(client, productId, normalizedVariant);
+    return;
+  }
+
+  const prevOnHand = existingLvl.on_hand_quantity;
+  const prevAvailable = computeAvailableQty(existingLvl);
+  const nextOnHand = targetDefaultAvail + existingLvl.reserved_quantity + existingLvl.unavailable_quantity;
+
+  await client.query(
+    `UPDATE inventory_levels
+     SET on_hand_quantity = $1, reorder_point = $2, updated_at = NOW()
+     WHERE id = $3`,
+    [nextOnHand, reorderPoint, existingLvl.id]
+  );
+
+  if (nextOnHand !== prevOnHand) {
+    await appendInventoryMovement(client, {
+      locationId: defaultLocId,
+      productId,
+      variantId: normalizedVariant,
+      productNameSnapshot: nameSnapshot,
+      skuSnapshot,
+      movementType: 'adjustment',
+      quantityDelta: nextOnHand - prevOnHand,
+      previousOnHand: prevOnHand,
+      resultingOnHand: nextOnHand,
+      previousAvailable: prevAvailable,
+      resultingAvailable: targetDefaultAvail,
+      reason,
+      referenceType: 'manual',
+    });
+  }
+  await syncCatalogAvailableStock(client, productId, normalizedVariant);
+}
+
 async function syncProductVariants(client, productId, variants, defaults = {}) {
   const existingRes = await client.query(
     `SELECT id FROM product_variants WHERE product_id = $1`,
@@ -504,15 +610,35 @@ async function syncProductVariants(client, productId, variants, defaults = {}) {
          WHERE id = $13 AND product_id = $14`,
         [...params, variantId, productId]
       );
+      await syncDefaultWarehouseLevel(client, {
+        productId,
+        variantId,
+        nameSnapshot: defaults.productName ? `${defaults.productName} (${params[2]})` : params[2],
+        skuSnapshot: params[0],
+        targetAvailable: params[7],
+        reorderPoint: params[8],
+        reason: 'Variant stock updated in product editor',
+      });
     } else {
-      await client.query(
+      const varInsert = await client.query(
         `INSERT INTO product_variants (
            product_id, sku, barcode, title, option_values, price, compare_at_price,
            cost_price, stock_quantity, low_stock_threshold, image_url, is_active, sort_order
          )
-         VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $13)`,
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $13)
+         RETURNING id`,
         [productId, ...params]
       );
+      const newVariantId = varInsert.rows[0].id;
+      await syncDefaultWarehouseLevel(client, {
+        productId,
+        variantId: newVariantId,
+        nameSnapshot: defaults.productName ? `${defaults.productName} (${params[2]})` : params[2],
+        skuSnapshot: params[0],
+        targetAvailable: params[7],
+        reorderPoint: params[8],
+        reason: 'Initial variant warehouse stock',
+      });
     }
   }
 
@@ -541,6 +667,8 @@ async function syncProductVariants(client, productId, variants, defaults = {}) {
 export async function createProductWithImages(payload) {
   const createdId = await withTransaction(async (client) => {
     const hasVariantsInput = Array.isArray(payload.variants) && payload.variants.length > 0;
+    const cleanName = payload.name.trim();
+    const cleanSku = payload.sku.trim().toUpperCase();
     const res = await client.query(
       `INSERT INTO products (
          category_id, name, slug, sku, barcode, brand, short_description, description,
@@ -557,9 +685,9 @@ export async function createProductWithImages(payload) {
        RETURNING id`,
       [
         payload.categoryId,
-        payload.name.trim(),
+        cleanName,
         payload.slug,
-        payload.sku.trim().toUpperCase(),
+        cleanSku,
         payload.barcode ? payload.barcode.trim() : null,
         payload.brand ? payload.brand.trim() : null,
         payload.shortDescription ? payload.shortDescription.trim() : null,
@@ -586,12 +714,23 @@ export async function createProductWithImages(payload) {
     const productId = res.rows[0].id;
 
     if (Array.isArray(payload.images) && payload.images.length > 0) {
-      await replaceProductImages(client, productId, payload.images, payload.name.trim());
+      await replaceProductImages(client, productId, payload.images, cleanName);
     }
 
-    if (Array.isArray(payload.variants)) {
+    if (Array.isArray(payload.variants) && payload.variants.length > 0) {
       await syncProductVariants(client, productId, payload.variants, {
         lowStockThreshold: payload.lowStockThreshold ?? 5,
+        productName: cleanName,
+      });
+    } else {
+      await syncDefaultWarehouseLevel(client, {
+        productId,
+        variantId: null,
+        nameSnapshot: cleanName,
+        skuSnapshot: cleanSku,
+        targetAvailable: payload.stockQuantity ?? 0,
+        reorderPoint: payload.lowStockThreshold ?? 5,
+        reason: 'Initial catalog product warehouse stock',
       });
     }
 
@@ -606,6 +745,9 @@ export async function updateProductWithImages(productId, payload) {
     const currentRes = await client.query(`SELECT * FROM products WHERE id = $1`, [productId]);
     const current = currentRes.rows[0];
     if (!current) return false;
+
+    const nextName = payload.name !== undefined ? payload.name.trim() : current.name;
+    const nextSku = payload.sku !== undefined ? payload.sku.trim().toUpperCase() : current.sku;
 
     await client.query(
       `UPDATE products
@@ -636,9 +778,9 @@ export async function updateProductWithImages(productId, payload) {
        WHERE id = $25`,
       [
         payload.categoryId ?? current.category_id,
-        payload.name !== undefined ? payload.name.trim() : current.name,
+        nextName,
         payload.slug ?? current.slug,
-        payload.sku !== undefined ? payload.sku.trim().toUpperCase() : current.sku,
+        nextSku,
         payload.barcode !== undefined
           ? payload.barcode
             ? payload.barcode.trim()
@@ -696,13 +838,23 @@ export async function updateProductWithImages(productId, payload) {
     );
 
     if (Array.isArray(payload.images)) {
-      const nextName = payload.name !== undefined ? payload.name.trim() : current.name;
       await replaceProductImages(client, productId, payload.images, nextName);
     }
 
     if (Array.isArray(payload.variants)) {
       await syncProductVariants(client, productId, payload.variants, {
         lowStockThreshold: payload.lowStockThreshold ?? current.low_stock_threshold,
+        productName: nextName,
+      });
+    } else if (!current.has_variants && payload.stockQuantity !== undefined) {
+      await syncDefaultWarehouseLevel(client, {
+        productId,
+        variantId: null,
+        nameSnapshot: nextName,
+        skuSnapshot: nextSku,
+        targetAvailable: payload.stockQuantity,
+        reorderPoint: payload.lowStockThreshold ?? current.low_stock_threshold,
+        reason: 'Product stock updated in catalog editor',
       });
     }
 

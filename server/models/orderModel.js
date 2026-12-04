@@ -1,6 +1,14 @@
 import { query, withTransaction } from '../config/db.js';
 import { calculateTotals, getOrCreateCartId } from './cartModel.js';
 import { getStoreSettings } from './settingsModel.js';
+import {
+  appendInventoryMovement,
+  computeAvailableQty,
+  ensureInventoryLevelRow,
+  expireStaleReservationsModel,
+  getDefaultLocationId,
+  syncCatalogAvailableStock,
+} from './inventoryModel.js';
 import AppError from '../utils/AppError.js';
 
 function mapOrderItem(row) {
@@ -63,41 +71,207 @@ export function generateOrderNumber(prefix = 'KM') {
 }
 
 /**
- * Shared atomic helper used by both customer and admin cancellation flows
- * to restore variant-level and product-level stock accurately.
+ * Transitions active order stock reservations into permanent on-hand deductions
+ * when an order is shipped or delivered (idempotent once committed).
  */
-export async function restoreOrderInventory(client, orderId) {
-  const itemsRes = await client.query(
-    `SELECT product_id, variant_id, quantity FROM order_items WHERE order_id = $1`,
+export async function commitOrderFulfillmentInventory(client, orderId, actorUserId = null) {
+  const resRows = await client.query(
+    `SELECT sr.*, p.name AS product_name, COALESCE(pv.sku, p.sku) AS sku, pv.title AS variant_title
+     FROM stock_reservations sr
+     JOIN products p ON p.id = sr.product_id
+     LEFT JOIN product_variants pv ON pv.id = sr.variant_id
+     WHERE sr.order_id = $1 AND sr.status = 'active'
+     FOR UPDATE OF sr`,
     [orderId]
   );
 
-  for (const item of itemsRes.rows) {
-    if (item.variant_id) {
+  for (const r of resRows.rows) {
+    const level = await ensureInventoryLevelRow(client, {
+      locationId: r.location_id,
+      productId: r.product_id,
+      variantId: r.variant_id || null,
+    });
+
+    const prevOnHand = level.on_hand_quantity;
+    const prevAvailable = computeAvailableQty(level);
+    const deductQty = Math.min(r.quantity, prevOnHand);
+    const releaseReserved = Math.min(r.quantity, level.reserved_quantity);
+    const nextOnHand = prevOnHand - deductQty;
+    const nextReserved = level.reserved_quantity - releaseReserved;
+    const nextAvailable = Math.max(nextOnHand - nextReserved - level.unavailable_quantity, 0);
+
+    await client.query(
+      `UPDATE inventory_levels
+       SET on_hand_quantity = $1,
+           reserved_quantity = $2,
+           updated_at = NOW()
+       WHERE id = $3`,
+      [nextOnHand, nextReserved, level.id]
+    );
+
+    await client.query(
+      `UPDATE stock_reservations SET status = 'committed', updated_at = NOW() WHERE id = $1`,
+      [r.id]
+    );
+
+    await appendInventoryMovement(client, {
+      locationId: r.location_id,
+      productId: r.product_id,
+      variantId: r.variant_id || null,
+      productNameSnapshot: r.variant_title
+        ? `${r.product_name} (${r.variant_title})`
+        : r.product_name,
+      skuSnapshot: r.sku,
+      movementType: 'fulfillment_deduction',
+      quantityDelta: -deductQty,
+      previousOnHand: prevOnHand,
+      resultingOnHand: nextOnHand,
+      reservedDelta: -releaseReserved,
+      previousAvailable: prevAvailable,
+      resultingAvailable: nextAvailable,
+      reason: `Dispatched for order #${orderId}`,
+      referenceType: 'order',
+      referenceId: orderId,
+      createdBy: actorUserId,
+    });
+
+    await syncCatalogAvailableStock(client, r.product_id, r.variant_id || null);
+  }
+}
+
+/**
+ * Shared atomic helper used by both customer and admin cancellation flows
+ * to release reserved holds or restock dispatched items with full ledger audit.
+ */
+export async function restoreOrderInventory(client, orderId, actorUserId = null) {
+  const resRows = await client.query(
+    `SELECT sr.*, p.name AS product_name, COALESCE(pv.sku, p.sku) AS sku, pv.title AS variant_title
+     FROM stock_reservations sr
+     JOIN products p ON p.id = sr.product_id
+     LEFT JOIN product_variants pv ON pv.id = sr.variant_id
+     WHERE sr.order_id = $1 AND sr.status IN ('active', 'committed')
+     FOR UPDATE OF sr`,
+    [orderId]
+  );
+
+  if (resRows.rows.length > 0) {
+    for (const r of resRows.rows) {
+      const level = await ensureInventoryLevelRow(client, {
+        locationId: r.location_id,
+        productId: r.product_id,
+        variantId: r.variant_id || null,
+      });
+
+      const prevOnHand = level.on_hand_quantity;
+      const prevAvailable = computeAvailableQty(level);
+      const nameSnap = r.variant_title ? `${r.product_name} (${r.variant_title})` : r.product_name;
+
+      if (r.status === 'active') {
+        const releaseQty = Math.min(r.quantity, level.reserved_quantity);
+        const nextReserved = level.reserved_quantity - releaseQty;
+        const nextAvailable = Math.max(prevOnHand - nextReserved - level.unavailable_quantity, 0);
+
+        await client.query(
+          `UPDATE inventory_levels SET reserved_quantity = $1, updated_at = NOW() WHERE id = $2`,
+          [nextReserved, level.id]
+        );
+        await appendInventoryMovement(client, {
+          locationId: r.location_id,
+          productId: r.product_id,
+          variantId: r.variant_id || null,
+          productNameSnapshot: nameSnap,
+          skuSnapshot: r.sku,
+          movementType: 'reservation_release',
+          quantityDelta: 0,
+          previousOnHand: prevOnHand,
+          resultingOnHand: prevOnHand,
+          reservedDelta: -releaseQty,
+          previousAvailable: prevAvailable,
+          resultingAvailable: nextAvailable,
+          reason: `Reservation released on cancellation of order #${orderId}`,
+          referenceType: 'order',
+          referenceId: orderId,
+          createdBy: actorUserId,
+        });
+      } else {
+        // Already committed/deducted from on_hand -> physically restock
+        const nextOnHand = prevOnHand + r.quantity;
+        const nextAvailable = Math.max(
+          nextOnHand - level.reserved_quantity - level.unavailable_quantity,
+          0
+        );
+        await client.query(
+          `UPDATE inventory_levels SET on_hand_quantity = $1, updated_at = NOW() WHERE id = $2`,
+          [nextOnHand, level.id]
+        );
+        await appendInventoryMovement(client, {
+          locationId: r.location_id,
+          productId: r.product_id,
+          variantId: r.variant_id || null,
+          productNameSnapshot: nameSnap,
+          skuSnapshot: r.sku,
+          movementType: 'return_restock',
+          quantityDelta: r.quantity,
+          previousOnHand: prevOnHand,
+          resultingOnHand: nextOnHand,
+          previousAvailable: prevAvailable,
+          resultingAvailable: nextAvailable,
+          reason: `Restocked after cancellation of order #${orderId}`,
+          referenceType: 'order',
+          referenceId: orderId,
+          createdBy: actorUserId,
+        });
+      }
+
       await client.query(
-        `UPDATE product_variants
-         SET stock_quantity = stock_quantity + $1, updated_at = NOW()
-         WHERE id = $2`,
-        [item.quantity, item.variant_id]
+        `UPDATE stock_reservations SET status = 'released', released_at = NOW() WHERE id = $1`,
+        [r.id]
       );
-      await client.query(
-        `UPDATE products
-         SET stock_quantity = COALESCE(
-               (SELECT SUM(stock_quantity) FROM product_variants WHERE product_id = $1 AND is_active = TRUE),
-               stock_quantity
-             ),
-             updated_at = NOW()
-         WHERE id = $1`,
-        [item.product_id]
-      );
-    } else {
-      await client.query(
-        `UPDATE products
-         SET stock_quantity = stock_quantity + $1, updated_at = NOW()
-         WHERE id = $2`,
-        [item.quantity, item.product_id]
-      );
+      await syncCatalogAvailableStock(client, r.product_id, r.variant_id || null);
     }
+    return;
+  }
+
+  // Fallback for pre-Phase-6 legacy orders without stock_reservations rows
+  const itemsRes = await client.query(
+    `SELECT oi.product_id, oi.variant_id, oi.quantity, oi.product_name_snapshot, oi.product_sku_snapshot
+     FROM order_items oi WHERE oi.order_id = $1`,
+    [orderId]
+  );
+  const defaultLocId = await getDefaultLocationId(client);
+
+  for (const item of itemsRes.rows) {
+    const level = await ensureInventoryLevelRow(client, {
+      locationId: defaultLocId,
+      productId: item.product_id,
+      variantId: item.variant_id || null,
+    });
+    const prevOnHand = level.on_hand_quantity;
+    const prevAvailable = computeAvailableQty(level);
+    const nextOnHand = prevOnHand + item.quantity;
+
+    await client.query(
+      `UPDATE inventory_levels SET on_hand_quantity = $1, updated_at = NOW() WHERE id = $2`,
+      [nextOnHand, level.id]
+    );
+    await appendInventoryMovement(client, {
+      locationId: defaultLocId,
+      productId: item.product_id,
+      variantId: item.variant_id || null,
+      productNameSnapshot: item.product_name_snapshot,
+      skuSnapshot: item.product_sku_snapshot,
+      movementType: 'return_restock',
+      quantityDelta: item.quantity,
+      previousOnHand: prevOnHand,
+      resultingOnHand: nextOnHand,
+      previousAvailable: prevAvailable,
+      resultingAvailable: prevAvailable + item.quantity,
+      reason: `Restocked legacy order #${orderId} upon cancellation`,
+      referenceType: 'order',
+      referenceId: orderId,
+      createdBy: actorUserId,
+    });
+    await syncCatalogAvailableStock(client, item.product_id, item.variant_id || null);
   }
 }
 
@@ -108,7 +282,10 @@ export async function createOrderFromCart({
   notes = null,
 }) {
   return withTransaction(async (client) => {
+    await expireStaleReservationsModel(client);
+
     const settings = await getStoreSettings('default', client);
+    const defaultLocId = await getDefaultLocationId(client);
 
     if (paymentMethod === 'cash_on_delivery' && !settings.enableCod) {
       throw new AppError(400, 'Cash on Delivery is currently disabled in store settings.');
@@ -131,11 +308,12 @@ export async function createOrderFromCart({
     }
 
     const orderLines = [];
+    const pendingReservations = [];
     let rawSubtotal = 0;
 
     for (const item of cartItemsRes.rows) {
       const prodRes = await client.query(
-        `SELECT id, name, sku, price, stock_quantity, status, is_active, deleted_at, has_variants
+        `SELECT id, name, sku, price, stock_quantity, low_stock_threshold, status, is_active, deleted_at, has_variants
          FROM products
          WHERE id = $1
          FOR UPDATE`,
@@ -153,10 +331,13 @@ export async function createOrderFromCart({
       let lineVariantTitle = null;
       let lineVariantOptions = null;
       let lineImageOverride = null;
+      let expectedAvailableStock = product.stock_quantity;
+      let itemLabel = product.name;
+      let reorderPoint = product.low_stock_threshold ?? 5;
 
       if (item.variant_id) {
         const varRes = await client.query(
-          `SELECT id, sku, title, option_values, price, stock_quantity, image_url, is_active
+          `SELECT id, sku, title, option_values, price, stock_quantity, low_stock_threshold, image_url, is_active
            FROM product_variants
            WHERE id = $1 AND product_id = $2
            FOR UPDATE`,
@@ -166,52 +347,92 @@ export async function createOrderFromCart({
         if (!variant || !variant.is_active) {
           throw new AppError(400, `A selected option for "${product.name}" is no longer available.`);
         }
-        if (variant.stock_quantity < item.quantity) {
-          throw new AppError(
-            400,
-            `Insufficient stock for "${product.name} (${variant.title})". Only ${variant.stock_quantity} available.`
-          );
-        }
-
-        await client.query(
-          `UPDATE product_variants SET stock_quantity = stock_quantity - $1 WHERE id = $2`,
-          [item.quantity, variant.id]
-        );
-        await client.query(
-          `UPDATE products
-           SET stock_quantity = COALESCE(
-                 (SELECT SUM(stock_quantity) FROM product_variants WHERE product_id = $1 AND is_active = TRUE),
-                 0
-               )
-           WHERE id = $1`,
-          [product.id]
-        );
-
+        expectedAvailableStock = variant.stock_quantity;
+        itemLabel = `${product.name} (${variant.title})`;
         lineSku = variant.sku;
         linePrice = Number(variant.price);
         lineVariantId = variant.id;
         lineVariantTitle = variant.title;
         lineVariantOptions = variant.option_values || null;
         lineImageOverride = variant.image_url || null;
-      } else {
-        if (product.has_variants) {
-          throw new AppError(
-            400,
-            `Please remove "${product.name}" from your cart and select a variant option before checking out.`
-          );
-        }
-        if (product.stock_quantity < item.quantity) {
-          throw new AppError(
-            400,
-            `Insufficient stock for "${product.name}". Only ${product.stock_quantity} available.`
-          );
-        }
-
-        await client.query(
-          `UPDATE products SET stock_quantity = stock_quantity - $1 WHERE id = $2`,
-          [item.quantity, product.id]
+        reorderPoint = variant.low_stock_threshold ?? product.low_stock_threshold ?? 5;
+      } else if (product.has_variants) {
+        throw new AppError(
+          400,
+          `Please remove "${product.name}" from your cart and select a variant option before checking out.`
         );
       }
+
+      // Lock inventory levels across active locations (default first) and backfill if missing
+      let levelsRes = await client.query(
+        `SELECT il.*
+         FROM inventory_levels il
+         JOIN inventory_locations loc ON loc.id = il.location_id
+         WHERE loc.is_active = TRUE
+           AND il.product_id = $1
+           AND il.variant_id IS NOT DISTINCT FROM $2
+         ORDER BY loc.is_default DESC,
+                  GREATEST(il.on_hand_quantity - il.reserved_quantity - il.unavailable_quantity, 0) DESC,
+                  il.id ASC
+         FOR UPDATE OF il`,
+        [product.id, lineVariantId]
+      );
+
+      if (levelsRes.rows.length === 0) {
+        await ensureInventoryLevelRow(client, {
+          locationId: defaultLocId,
+          productId: product.id,
+          variantId: lineVariantId,
+          initialOnHand: expectedAvailableStock,
+          reorderPoint,
+        });
+        levelsRes = await client.query(
+          `SELECT il.*
+           FROM inventory_levels il
+           WHERE il.location_id = $1 AND il.product_id = $2 AND il.variant_id IS NOT DISTINCT FROM $3
+           FOR UPDATE`,
+          [defaultLocId, product.id, lineVariantId]
+        );
+      }
+
+      const totalLocAvailable = levelsRes.rows.reduce(
+        (sum, row) => sum + computeAvailableQty(row),
+        0
+      );
+      if (totalLocAvailable < item.quantity) {
+        throw new AppError(
+          400,
+          `Insufficient stock for "${itemLabel}". Only ${totalLocAvailable} available.`
+        );
+      }
+
+      let remainingToReserve = item.quantity;
+      for (const lvl of levelsRes.rows) {
+        if (remainingToReserve <= 0) break;
+        const avail = computeAvailableQty(lvl);
+        if (avail <= 0) continue;
+
+        const take = Math.min(avail, remainingToReserve);
+        await client.query(
+          `UPDATE inventory_levels SET reserved_quantity = reserved_quantity + $1, updated_at = NOW() WHERE id = $2`,
+          [take, lvl.id]
+        );
+
+        pendingReservations.push({
+          locationId: lvl.location_id,
+          productId: product.id,
+          variantId: lineVariantId,
+          productNameSnapshot: itemLabel,
+          skuSnapshot: lineSku,
+          quantity: take,
+          previousOnHand: lvl.on_hand_quantity,
+          previousAvailable: avail,
+          resultingAvailable: avail - take,
+        });
+        remainingToReserve -= take;
+      }
+
+      await syncCatalogAvailableStock(client, product.id, lineVariantId);
 
       const imgRes = await client.query(
         `SELECT image_url
@@ -262,6 +483,44 @@ export async function createOrderFromCart({
       ]
     );
     const order = orderRes.rows[0];
+
+    // Record stock reservations + immutable ledger movements linked to the placed order
+    for (const resv of pendingReservations) {
+      await client.query(
+        `INSERT INTO stock_reservations (
+           location_id, product_id, variant_id, order_id, user_id, quantity, status, notes
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, 'active', $7)`,
+        [
+          resv.locationId,
+          resv.productId,
+          resv.variantId,
+          order.id,
+          userId,
+          resv.quantity,
+          `Reserved for order ${orderNumber}`,
+        ]
+      );
+
+      await appendInventoryMovement(client, {
+        locationId: resv.locationId,
+        productId: resv.productId,
+        variantId: resv.variantId,
+        productNameSnapshot: resv.productNameSnapshot,
+        skuSnapshot: resv.skuSnapshot,
+        movementType: 'reservation',
+        quantityDelta: 0,
+        previousOnHand: resv.previousOnHand,
+        resultingOnHand: resv.previousOnHand,
+        reservedDelta: resv.quantity,
+        previousAvailable: resv.previousAvailable,
+        resultingAvailable: resv.resultingAvailable,
+        reason: `Stock reserved for order ${orderNumber}`,
+        referenceType: 'order',
+        referenceId: order.id,
+        createdBy: userId,
+      });
+    }
 
     const insertedItems = [];
     for (const line of orderLines) {
@@ -439,7 +698,7 @@ export async function cancelOrderForUser(orderId, userId) {
       );
     }
 
-    await restoreOrderInventory(client, orderId);
+    await restoreOrderInventory(client, orderId, userId);
 
     await client.query(
       `UPDATE orders SET status = 'cancelled', updated_at = NOW() WHERE id = $1`,

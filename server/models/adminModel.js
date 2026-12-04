@@ -1,5 +1,6 @@
 import pool, { withTransaction } from '../config/db.js';
-import { restoreOrderInventory } from './orderModel.js';
+import { applyInventoryAdjustmentModel } from './inventoryModel.js';
+import { commitOrderFulfillmentInventory, restoreOrderInventory } from './orderModel.js';
 
 /**
  * High-level KPI metrics for Admin Dashboard
@@ -308,7 +309,7 @@ export async function findAdminOrders({ status, search, page = 1, limit = 15 }) 
  * If status changed to 'cancelled', restores product inventory atomically.
  * If status changed to 'delivered' and payment was COD, marks payment 'simulated_paid'.
  */
-export async function updateOrderStatusModel(orderId, nextStatus) {
+export async function updateOrderStatusModel(orderId, nextStatus, actorUserId = null) {
   return await withTransaction(async (client) => {
     // 1. Fetch current order with row lock on orders table
     const currentOrderRes = await client.query(
@@ -334,7 +335,7 @@ export async function updateOrderStatusModel(orderId, nextStatus) {
 
     // If cancelling, restore inventory and update payment
     if (nextStatus === 'cancelled') {
-      await restoreOrderInventory(client, orderId);
+      await restoreOrderInventory(client, orderId, actorUserId);
 
       if (currentOrder.payment_status) {
         const nextPaymentStatus =
@@ -360,6 +361,11 @@ export async function updateOrderStatusModel(orderId, nextStatus) {
         paymentStatus:
           currentOrder.payment_status === 'simulated_paid' ? 'refunded' : 'failed',
       };
+    }
+
+    // Commit reserved inventory on dispatch / delivery
+    if (nextStatus === 'shipped' || nextStatus === 'delivered') {
+      await commitOrderFulfillmentInventory(client, orderId, actorUserId);
     }
 
     // If delivering a COD order, mark payment as completed (simulated_paid)
@@ -470,19 +476,47 @@ export async function setCustomerActiveStatus(customerId, isActive) {
 }
 
 /**
- * Quick inline inventory & threshold update
+ * Quick inline inventory & threshold update routed through inventory ledger
  */
-export async function setProductInventory(productId, stockQuantity, lowStockThreshold) {
-  const query =
-    lowStockThreshold !== undefined
-      ? `UPDATE products SET stock_quantity = $1, low_stock_threshold = $2, updated_at = NOW() WHERE id = $3 RETURNING id, name, sku, stock_quantity, low_stock_threshold;`
-      : `UPDATE products SET stock_quantity = $1, updated_at = NOW() WHERE id = $2 RETURNING id, name, sku, stock_quantity, low_stock_threshold;`;
+export async function setProductInventory(
+  productId,
+  stockQuantity,
+  lowStockThreshold,
+  actorUserId = null
+) {
+  const existingRes = await pool.query(
+    `SELECT id, name, sku, stock_quantity, low_stock_threshold, has_variants
+     FROM products WHERE id = $1`,
+    [productId]
+  );
+  const existing = existingRes.rows[0];
+  if (!existing) return null;
 
-  const params =
+  if (!existing.has_variants) {
+    await applyInventoryAdjustmentModel({
+      productId,
+      mode: 'target_available',
+      quantity: stockQuantity,
+      reorderPoint: lowStockThreshold,
+      reason: 'Quick admin inline inventory override',
+      createdBy: actorUserId,
+    });
+  }
+
+  const updateRes = await pool.query(
+    lowStockThreshold !== undefined
+      ? `UPDATE products
+         SET stock_quantity = $1, low_stock_threshold = $2, updated_at = NOW()
+         WHERE id = $3
+         RETURNING id, name, sku, stock_quantity, low_stock_threshold;`
+      : `UPDATE products
+         SET stock_quantity = $1, updated_at = NOW()
+         WHERE id = $2
+         RETURNING id, name, sku, stock_quantity, low_stock_threshold;`,
     lowStockThreshold !== undefined
       ? [stockQuantity, lowStockThreshold, productId]
-      : [stockQuantity, productId];
+      : [stockQuantity, productId]
+  );
 
-  const res = await pool.query(query, params);
-  return res.rows[0] || null;
+  return updateRes.rows[0] || null;
 }

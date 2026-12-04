@@ -29,6 +29,46 @@ import {
 } from '../controllers/settingsController.js';
 import { updateSettingsValidator } from '../validators/settingsValidator.js';
 import { uploadProductImageHandler } from '../controllers/uploadController.js';
+import {
+  adjustInventoryHandler,
+  createLocationHandler,
+  createReservationHandler,
+  expireReservationsHandler,
+  getInventoryLevelsHandler,
+  getInventoryMovementsHandler,
+  getInventoryReportHandler,
+  getLocationsHandler,
+  releaseReservationHandler,
+  transferInventoryHandler,
+  updateLocationHandler,
+} from '../controllers/inventoryController.js';
+import {
+  adjustStockValidator,
+  createLocationValidator,
+  createReservationValidator,
+  inventoryQueryValidator,
+  reservationIdParamValidator,
+  transferStockValidator,
+  updateLocationValidator,
+} from '../validators/inventoryValidator.js';
+import {
+  createPurchaseOrderHandler,
+  createSupplierHandler,
+  getPurchaseOrderByIdHandler,
+  getPurchaseOrdersHandler,
+  getSuppliersHandler,
+  receivePurchaseOrderHandler,
+  updatePurchaseOrderStatusHandler,
+  updateSupplierHandler,
+} from '../controllers/purchasingController.js';
+import {
+  createPurchaseOrderValidator,
+  createSupplierValidator,
+  poIdParamValidator,
+  receivePurchaseOrderValidator,
+  updatePurchaseOrderStatusValidator,
+  updateSupplierValidator,
+} from '../validators/purchasingValidator.js';
 
 const router = Router();
 
@@ -47,6 +87,37 @@ router.get('/products/:id', productIdParamValidation, validateRequest, getAdminP
 router.patch('/products/:id/inventory', updateInventoryValidator, updateProductStock);
 
 router.post('/uploads/product-image', uploadProductImageHandler);
+
+// Phase 6: Multi-location inventory, ledger & reservations
+router.get('/inventory/locations', getLocationsHandler);
+router.post('/inventory/locations', createLocationValidator, createLocationHandler);
+router.patch('/inventory/locations/:id', updateLocationValidator, updateLocationHandler);
+router.get('/inventory/levels', inventoryQueryValidator, getInventoryLevelsHandler);
+router.get('/inventory/movements', inventoryQueryValidator, getInventoryMovementsHandler);
+router.get('/inventory/report', getInventoryReportHandler);
+router.post('/inventory/adjustments', adjustStockValidator, adjustInventoryHandler);
+router.post('/inventory/transfers', transferStockValidator, transferInventoryHandler);
+router.post('/inventory/reservations', createReservationValidator, createReservationHandler);
+router.post('/inventory/reservations/expire', expireReservationsHandler);
+router.post(
+  '/inventory/reservations/:id/release',
+  reservationIdParamValidator,
+  releaseReservationHandler
+);
+
+// Phase 6: Suppliers & Purchase Orders
+router.get('/suppliers', getSuppliersHandler);
+router.post('/suppliers', createSupplierValidator, createSupplierHandler);
+router.patch('/suppliers/:id', updateSupplierValidator, updateSupplierHandler);
+router.get('/purchase-orders', inventoryQueryValidator, getPurchaseOrdersHandler);
+router.post('/purchase-orders', createPurchaseOrderValidator, createPurchaseOrderHandler);
+router.get('/purchase-orders/:id', poIdParamValidator, getPurchaseOrderByIdHandler);
+router.patch(
+  '/purchase-orders/:id/status',
+  updatePurchaseOrderStatusValidator,
+  updatePurchaseOrderStatusHandler
+);
+router.post('/purchase-orders/:id/receive', receivePurchaseOrderValidator, receivePurchaseOrderHandler);
 
 router.get('/orders', getOrders);
 router.patch('/orders/:id/status', updateOrderStatusValidator, updateOrderStatus);
